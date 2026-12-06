@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<!-- Source of assets/banner.png (1280x640, also the social preview). Render it with a headless Chrome:
+     chrome --headless=new --hide-scrollbars --window-size=1280,640 --screenshot=banner.png banner.html
+     The diagram is an excerpt of examples/import-graph (real imports); the terminal shows that example's real build report. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>code-to-diagram banner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800&family=JetBrains+Mono:wght@400;600&display=block" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1280px; height: 640px; overflow: hidden; }
+  body {
+    font-family: Inter, "Segoe UI", sans-serif; color: #e6edf3;
+    background: radial-gradient(circle at 1px 1px, rgba(255,255,255,.07) 1px, transparent 0) 0 0 / 24px 24px,
+                radial-gradient(ellipse at 85% 110%, #2a2440 0%, transparent 55%),
+                linear-gradient(135deg, #0f1622 0%, #0b0f17 60%, #141220 100%);
+    position: relative;
+  }
+  .left { position: absolute; left: 72px; top: 136px; width: 540px; }
+  .chips { display: flex; gap: 10px; }
+  .chip { display: flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid #30363d; border-radius: 18px;
+          background: rgba(22,27,34,.8); font-size: 15px; font-weight: 600; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  h1 { margin-top: 30px; font-size: 64px; font-weight: 800; letter-spacing: -2px; line-height: 1.1;
+       background: linear-gradient(90deg, #79b8ff 0%, #a5b4fc 55%, #c4a7f5 100%); -webkit-background-clip: text; color: transparent; }
+  .tag { margin-top: 22px; font-size: 30px; font-weight: 600; line-height: 1.25; letter-spacing: -.5px; }
+  .sub { margin-top: 20px; font-size: 17px; line-height: 1.55; color: #8b949e; }
+  .flow { margin-top: 34px; display: flex; align-items: center; gap: 12px; font-family: "JetBrains Mono", Consolas, monospace; }
+  .file { padding: 8px 14px; border: 1px solid #30363d; border-radius: 6px; background: #161b22; font-size: 16px; font-weight: 600; }
+  .op { color: #6e7681; font-size: 15px; }
+
+  .win { position: absolute; left: 640px; top: 40px; width: 584px; height: 318px; border-radius: 12px; overflow: hidden;
+         background: #fff; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+  .bar { height: 38px; background: #eef1f5; border-bottom: 1px solid #d8dee4; display: flex; align-items: center; padding-left: 14px; gap: 7px; }
+  .bar .l { width: 11px; height: 11px; border-radius: 50%; }
+  .tab { margin-left: 18px; margin-top: 10px; align-self: flex-end; padding: 6px 12px; background: #fff; border: 1px solid #d8dee4;
+         border-bottom: none; border-radius: 6px 6px 0 0; font: 600 12.5px "JetBrains Mono", Consolas, monospace; color: #24292f; }
+  .canvas { height: 280px; background-color: #fff;
+            background-image: linear-gradient(#eef1f5 1px, transparent 1px), linear-gradient(90deg, #eef1f5 1px, transparent 1px);
+            background-size: 12px 12px; }
+  .canvas text { font: 13px Helvetica, Arial, sans-serif; fill: #1f2328; }
+
+  .term { position: absolute; left: 640px; top: 384px; width: 584px; height: 204px; border-radius: 12px; overflow: hidden;
+          background: #0a0d12; border: 1px solid #30363d; box-shadow: 0 20px 50px rgba(0,0,0,.45); }
+  .term .bar { background: #161b22; border-bottom: 1px solid #30363d; height: 32px; }
+  .term pre { padding: 14px 20px; font: 12.5px/1.62 "JetBrains Mono", Consolas, monospace; color: #8b949e; }
+  .k { color: #79c0ff; font-weight: 600; } .ok { color: #3fb950; font-weight: 600; } .w { color: #e6edf3; } .p { color: #3fb950; }
+</style>
+</head>
+<body>
+  <div class="left">
+    <div class="chips">
+      <span class="chip"><span class="dot" style="background:#c4a7f5"></span>Claude Code skill</span>
+      <span class="chip"><span class="dot" style="background:#79b8ff"></span>Agent Skills</span>
+    </div>
+    <h1>code-to-diagram</h1>
+    <div class="tag">Turn code into editable<br>draw.io diagrams.</div>
+    <div class="sub">Class, ER, sequence, state, flowchart and dependency diagrams.<br>Laid out by the model, checked against your source.</div>
+    <div class="flow">
+      <span class="file" style="color:#e3b341">.py</span><span class="op">&rarr;</span>
+      <span class="file" style="color:#79c0ff">.drawio</span><span class="op">+</span>
+      <span class="file" style="color:#56d364">.png</span>
+    </div>
+  </div>
+
+  <div class="win">
+    <div class="bar"><span class="l" style="background:#ff5f57"></span><span class="l" style="background:#febc2e"></span>
+      <span class="l" style="background:#28c840"></span><span class="tab">import-graph.drawio</span></div>
+    <div class="canvas">
+      <svg width="584" height="280" viewBox="0 0 584 280">
+        <defs><marker id="a" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="9" markerHeight="9" orient="auto">
+          <path d="M0,0 L10,5 L0,10 L3,5 z" fill="#333"/></marker></defs>
+        <g fill="none" stroke="#333" stroke-width="1.4" marker-end="url(#a)">
+          <path d="M227,46 H152 V122"/><path d="M357,46 H432 V122"/>
+          <path d="M152,162 V214"/><path d="M432,162 V214"/>
+        </g>
+        <rect x="227" y="26" width="130" height="40" rx="6" fill="#e1d5e7" stroke="#9673a6" stroke-width="1.4"/>
+        <rect x="87" y="122" width="130" height="40" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.4"/>
+        <rect x="367" y="122" width="130" height="40" fill="#dae8fc" stroke="#6c8ebf" stroke-width="1.4"/>
+        <rect x="87" y="214" width="130" height="40" fill="#f5f5f5" stroke="#666" stroke-width="1.4"/>
+        <rect x="367" y="214" width="130" height="40" fill="#f5f5f5" stroke="#666" stroke-width="1.4"/>
+        <g text-anchor="middle"><text x="292" y="51">c2d.py</text><text x="152" y="147">layout_svg.py</text>
+          <text x="432" y="147">facts.py</text><text x="152" y="239">drawio_lib.py</text><text x="432" y="239">deps.py</text></g>
+      </svg>
+    </div>
+  </div>
+
+  <div class="term">
+    <div class="bar"><span class="l" style="background:#484f58"></span><span class="l" style="background:#484f58"></span>
+      <span class="l" style="background:#484f58"></span></div>
+<pre><span class="p">$</span> <span class="w">python c2d.py build import-graph.py</span>
+built <span class="w">import-graph.drawio</span>  [16 shapes, 8 edges; 970x424 px, 2.3:1]
+<span class="k">structure:</span> <span class="ok">ok</span> (0 errors, 0 warnings)
+<span class="k">names:</span> all 15 code names found in 10 source files
+<span class="k">imports:</span> all 7 solid arrows between source files match a real import
+<span class="k">layout:</span> <span class="ok">clean</span> (0 crossings, shapes cover 21%)
+<span class="k">png:</span> import-graph.png (2005x911, <span class="ok">verified complete</span>)</pre>
+  </div>
+</body>
+</html>

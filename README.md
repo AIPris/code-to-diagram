@@ -258,7 +258,7 @@ flowchart TD
 | Script | Responsibility |
 | --- | --- |
 | `c2d.py` | The command line: `build`, `deps`, `check`, `digest`, `png` |
-| `drawio_lib.py` | The helper build scripts use: shapes, containers, class and table boxes, legends, glued edges, lifelines, messages and frames. It writes the XML |
+| `drawio_lib.py` | The helper build scripts use: shapes, containers, class and table boxes, legends, glued edges, lifelines, messages and frames. It writes the XML, draws a line jump at every crossing and lines up edge ends a few px out of line |
 | `validate_drawio.py` | Structural checks: glued edges, overlaps, clipped rows, label escaping |
 | `layout_svg.py` | Measures the layout on draw.io's SVG export: edges through shapes, lines through labels, labels on shapes and labels, spilled text, shared lines, small steps, routes with needless bends or crossings (with the exit and entry to use), crossing pairs |
 | `drawio_model.py`, `facts.py` | Read the built diagram back and check its names and import arrows against the source |
@@ -375,7 +375,8 @@ python skills/code-to-diagram/scripts/selftest.py
 
 runs the regression checks: build scripts and their reports, the XML the helper writes, the layout measurement on SVG
 written the way draw.io writes it, the name and import checks, and the import scanner. No draw.io needed. Issues and
-pull requests are welcome.
+pull requests are welcome. The banner is rendered from [`assets/banner.html`](assets/banner.html); the command is in its
+first comment.
 
 ## License
 
