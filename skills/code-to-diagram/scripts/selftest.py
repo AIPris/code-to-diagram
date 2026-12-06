@@ -284,10 +284,12 @@ def container_svg(cid, x, y, w, h, title_box, inner):
             + label_svg(title_box) + inner + "</g>")
 
 
-def edge_svg(cid, points, label_box=None):
-    """An edge: its route as an unfilled path, the arrowhead as a filled one whose points lie off the route."""
+def edge_svg(cid, points, label_box=None, d=None):
+    """An edge: its route as an unfilled path (`d` when given, else straight through `points`), the arrowhead as a filled
+    one at the last point whose points lie off the route."""
     x, y = points[-1]
-    return (f'<g data-cell-id="{cid}"><g transform="translate(0.5,0.5)"><path d="M {" L ".join(f"{px} {py}" for px, py in points)}" '
+    d = d or "M " + " L ".join(f"{px} {py}" for px, py in points)
+    return (f'<g data-cell-id="{cid}"><g transform="translate(0.5,0.5)"><path d="{d}" '
             f'fill="none" stroke="#333333"/><path d="M {x} {y} L {x - 3.5} {y - 7} L {x + 3.5} {y - 7} Z" fill="#333333"/></g>'
             + (label_svg(label_box) if label_box else "") + "</g>")
 
@@ -317,6 +319,273 @@ def svg_cells(tmp):
             ("e", "route"): [(40, 40), (200, 40)], ("e", "label"): None}
     return [f"{cid} {key}: {rounded(cells.get(cid, {}).get(key))}, expected {value}" for (cid, key), value in want.items()
             if rounded(cells.get(cid, {}).get(key)) != value]
+
+
+def hops_fixture(tmp):
+    """Two edges crossing at (260, 225), each drawn with a line jump there as draw.io exports it (a cubic curve): -> (drawio, svg)."""
+    d = drawio_lib.Diagram()
+    boxes = (("f", 200, 40), ("g", 200, 400), ("k", 0, 200), ("m", 400, 200))
+    for cid, x, y in boxes:
+        d.box(cid, cid.upper(), x, y, 120, 50)
+    d.edge("f", "g", id="v")
+    d.edge("k", "m", id="h")
+    drawio = d.save(os.path.join(tmp, "hops.drawio"))
+    svg = (SVG_HEAD.format(w=560, h=480) + "".join(vertex_svg(c, x, y, 120, 50, (x + 1, y + 16, 118, 17)) for c, x, y in boxes)
+           + edge_svg("v", [(260, 90), (260, 393)], d="M 260 90 L 260 221 C 254.8 221 254.8 229 260 229 L 260 393")
+           + edge_svg("h", [(120, 225), (393, 225)], d="M 120 225 L 256 225 C 256 219.8 264 219.8 264 225 L 264 225 L 393 225")
+           + SVG_TAIL)
+    return drawio, svg
+
+
+def svg_hops(tmp):
+    """A line jump is read as a straight piece: the route keeps the hop's ends only, and the crossing under it counts once."""
+    import layout_svg
+    drawio, svg = hops_fixture(tmp)
+    cells = layout_svg.read_svg(svg)
+    want = {"h": ([(120, 225), (256, 225), (264, 225), (393, 225)], [True, False, True]),
+            "v": ([(260, 90), (260, 221), (260, 229), (260, 393)], [True, False, True])}
+    problems = [f"{cid}: {rounded(cells[cid]['route'])} {cells[cid].get('straight')}, expected {w}" for cid, w in want.items()
+                if (rounded(cells[cid]["route"]), cells[cid].get("straight")) != w]
+    got = layout_svg.measure(drawio, svg)
+    if got["crossings"] != 1:
+        problems.append(f"crossings {got['crossings']}, expected 1")
+    return problems
+
+
+def helper_ends(tmp):
+    """Every edge carries line jumps; anchors a few px out of line are lined up (entry first, exit when the entry would reach a
+    corner), through containers; far ones, edges with points and self loops are left alone."""
+    problems = [] if "jumpStyle=arc;jumpSize=6;" in drawio_lib.EDGE_BASE else ["EDGE_BASE has no line jumps"]
+    d = drawio_lib.Diagram()
+    d.box("a", "A", 0, 0, 100, 40)
+    d.box("b", "B", 3, 100, 100, 40)
+    d.edge("a", "b", exit=(0.5, 1), entry=(0.5, 0), id="near")                  # 50 vs 53: entry -> 0.47
+    d.box("c", "C", 200, 0, 100, 40)
+    d.box("e", "E", 230, 100, 100, 40)
+    d.edge("c", "e", exit=(0.5, 1), entry=(0.5, 0), id="far")                   # 30 px apart: left alone
+    d.container("k", "K", 400, 100, 200, 160)
+    d.box("g", "G", 20, 60, 100, 40, parent="k")
+    d.box("h", "H", 426, 0, 100, 40)
+    d.edge("h", "g", exit=(0.5, 1), entry=(0.5, 0), id="child")                 # 476 vs 470 (g at 420 absolute): entry -> 0.56
+    d.box("n", "N", 700, 0, 100, 40)
+    d.box("o", "O", 742, 100, 10, 40)
+    d.edge("n", "o", exit=(0.5, 1), entry=(0.5, 0), id="corner")                # entry would sit 2 px from a corner: exit -> 0.47
+    d.box("p", "P", 0, 300, 100, 40)
+    d.box("q", "Q", 200, 305, 100, 40)
+    d.edge("p", "q", exit=(1, 0.5), entry=(0, 0.5), id="side")                  # 320 vs 325: entryY -> 0.375
+    d.edge("a", "b", exit=(0.4, 1), entry=(0.45, 0), points=[(40, 70)], id="pts")      # has points: left alone
+    d.edge("a", "a", exit=(1, 0.25), entry=(1, 0.75), id="loop")                # self loop: left alone
+    root = ET.fromstring(d.xml())
+    want = {"near": (0.5, 1, 0.47, 0), "far": (0.5, 1, 0.5, 0), "child": (0.5, 1, 0.56, 0), "corner": (0.47, 1, 0.5, 0),
+            "side": (1, 0.5, 0, 0.375), "pts": (0.4, 1, 0.45, 0), "loop": (1, 0.25, 1, 0.75)}
+    for eid, w in want.items():
+        style = root.find(f".//mxCell[@id='{eid}']").get("style")
+        got = tuple(float(re.search(rf"{k}=([-\d.]+)", style).group(1)) for k in ("exitX", "exitY", "entryX", "entryY"))
+        if any(abs(g - v) > 1e-6 for g, v in zip(got, w)):
+            problems.append(f"{eid}: {got}, expected {w}")
+    return problems
+
+
+def svg_twin_routes(tmp):
+    """Two bent edges between the same two boxes (A -> B and B -> A) are never both sent onto the same straight line: the
+    second suggestion is checked against the first."""
+    import layout_svg
+    d = drawio_lib.Diagram()
+    d.box("a", "A box", 40, 40, 100, 40)
+    d.box("b", "B box", 40, 200, 100, 40)
+    d.edge("a", "b", id="t1")
+    d.edge("b", "a", id="t2")
+    drawio = d.save(os.path.join(tmp, "twins.drawio"))
+    svg = (SVG_HEAD.format(w=200, h=280) + vertex_svg("a", 40, 40, 100, 40, (41, 52, 98, 17)) + vertex_svg("b", 40, 200, 100, 40, (41, 212, 98, 17))
+           + edge_svg("t1", [(60, 80), (60, 140), (120, 140), (120, 200)]) + edge_svg("t2", [(70, 200), (70, 175), (110, 175), (110, 80)])
+           + SVG_TAIL)
+    got = layout_svg.measure(drawio, svg)
+    want = [("t1", 2, 0, (0.5, 1), (0.5, 0))]
+    return [] if got.get("better") == want else [f"better {got.get('better')}, expected {want}"]
+
+
+def boxes_svg(boxes):
+    """Vertices with a label box inside each, from {id: (x, y, w, h)}."""
+    return "".join(vertex_svg(c, x, y, w, h, (x + 1, y + h / 2 - 8, w - 2, 16)) for c, (x, y, w, h) in boxes.items())
+
+
+def boxes_drawio(tmp, name, boxes, edges, shapes=None):
+    """A .drawio with the given boxes (shape kinds from `shapes`) and edges {id: (source, target)}."""
+    d = drawio_lib.Diagram()
+    for c, (x, y, w, h) in boxes.items():
+        d.box(c, c.upper(), x, y, w, h, shape=(shapes or {}).get(c, "rect"))
+    for eid, (s, t) in edges.items():
+        d.edge(s, t, id=eid)
+    return d.save(os.path.join(tmp, name + ".drawio"))
+
+
+def svg_joint_suggestions(tmp):
+    """A suggestion is checked against the routes suggested before it: two bent edges whose drawn routes cross nothing are
+    not both sent onto one-bend routes that cross each other twice."""
+    import layout_svg
+    boxes = {"a": (0, 100, 80, 40), "b": (270, 400, 60, 40), "c": (100, 0, 40, 40), "d": (500, 230, 60, 40), "e": (300, 0, 40, 40)}
+    drawio = boxes_drawio(tmp, "joint", boxes, {"p": ("a", "b"), "q": ("c", "d")})
+    svg = (SVG_HEAD.format(w=600, h=500) + boxes_svg(boxes) + edge_svg("p", [(40, 140), (40, 460), (300, 460), (300, 440)])
+           + edge_svg("q", [(120, 40), (120, 60), (420, 60), (420, 250), (500, 250)]) + SVG_TAIL)
+    got = layout_svg.measure(drawio, svg)["better"]
+    want = [("p", 1, 0, (1, 0.5), (0.5, 0))]
+    return [] if got == want else [f"better {got}, expected {want}"]
+
+
+def svg_candidate_steps(tmp):
+    """A route that would itself make a small step once applied is never suggested."""
+    import layout_svg
+    boxes = {"a": (0, 0, 60, 20), "b": (100, 21, 60, 20)}
+    drawio = boxes_drawio(tmp, "candstep", boxes, {"s": ("a", "b")})
+    svg = SVG_HEAD.format(w=300, h=200) + boxes_svg(boxes) + edge_svg("s", [(60, 10), (200, 10), (200, 80), (130, 80), (130, 41)]) + SVG_TAIL
+    got = layout_svg.measure(drawio, svg)
+    return [] if got["better"] == [] and got["steps"] == [] else [f"better {got['better']}, steps {got['steps']}, expected none"]
+
+
+def svg_arrowhead_gap(tmp):
+    """The end piece is measured to the shape's border: the gap a big arrowhead leaves between the line and the box is no
+    hook, a real hook still is."""
+    import layout_svg
+    boxes = {"a": (0, 0, 100, 40), "b": (200, 200, 100, 40), "c": (400, 0, 100, 40), "d": (600, 200, 100, 40)}
+    drawio = boxes_drawio(tmp, "gap", boxes, {"z": ("a", "b"), "h": ("c", "d")})
+    svg = (SVG_HEAD.format(w=800, h=300) + boxes_svg(boxes) + edge_svg("z", [(50, 40), (50, 170), (250, 170), (250, 184)])
+           + edge_svg("h", [(450, 40), (450, 190), (650, 190), (650, 200)]) + SVG_TAIL)
+    got = layout_svg.measure(drawio, svg)["steps"]
+    return [] if got == [("h", "d")] else [f"steps {got}, expected [('h', 'd')]"]
+
+
+def svg_round_ends(tmp):
+    """A straight route to a diamond, an ellipse or a cloud is suggested only through its centre (draw.io moves an anchor
+    off the centre onto the outline); a flat box gives no route and no crash."""
+    import layout_svg
+    problems = []
+    got = layout_svg._candidates((0, 0, 200, 40), (120, 200, 100, 60), True, False)
+    want = [([(170, 40), (170, 200)], (0.85, 1), (0.5, 0))]
+    if got != want:
+        problems.append(f"diamond in line: {got}, expected {want}")
+    got = layout_svg._candidates((0, 0, 200, 40), (180, 200, 100, 60), True, False)
+    if got != []:
+        problems.append(f"diamond centre outside the overlap: {got}, expected []")
+    try:
+        got = layout_svg._candidates((0, 0, 100, 0), (200, 100, 100, 40))
+        if got != []:
+            problems.append(f"flat box: {got}, expected []")
+    except Exception as e:
+        problems.append(f"flat box: {type(e).__name__} {e}")
+    return problems
+
+
+def helper_round_ends(tmp):
+    """The helper lines up only anchors it can place exactly: an end on a diamond stays, and is lined up to only when its
+    anchor is the centre of the side."""
+    d = drawio_lib.Diagram()
+    d.box("a", "A", 0, 0, 100, 40)
+    d.box("m", "M", 5, 100, 100, 60, shape="diamond")
+    d.edge("a", "m", exit=(0.5, 1), entry=(0.5, 0), id="centre")              # 50 vs 55, diamond at its centre: exit -> 0.55
+    d.box("b", "B", 200, 0, 100, 40)
+    d.box("n", "N", 205, 100, 100, 60, shape="diamond")
+    d.edge("b", "n", exit=(0.5, 1), entry=(0.4, 0), id="off")                  # 250 vs 245, diamond off its centre: left alone
+    root = ET.fromstring(d.xml())
+    problems = []
+    for eid, w in {"centre": (0.55, 1, 0.5, 0), "off": (0.5, 1, 0.4, 0)}.items():
+        style = root.find(f".//mxCell[@id='{eid}']").get("style")
+        got = tuple(float(re.search(rf"{k}=([-\d.]+)", style).group(1)) for k in ("exitX", "exitY", "entryX", "entryY"))
+        if any(abs(g - v) > 1e-6 for g, v in zip(got, w)):
+            problems.append(f"{eid}: {got}, expected {w}")
+    return problems
+
+
+def helper_unknown_end(tmp):
+    """An edge to an id that is no shape is named, also when it has an exit and an entry."""
+    d = drawio_lib.Diagram()
+    d.box("a", "A", 0, 0, 100, 40)
+    d.edge("a", "nope", exit=(0.5, 1), entry=(0.5, 0), id="e1")
+    try:
+        d.xml()
+    except ValueError as e:
+        return [] if "'nope' is not a shape id" in str(e) else [f"message: {e}"]
+    except Exception as e:
+        return [f"{type(e).__name__}: {e}"]
+    return ["no error"]
+
+
+def svg_crossing_pairs(tmp):
+    """Crossing edges are named in pairs on one line that is not a problem: a layout whose only defect is a crossing is clean."""
+    import layout_svg
+    drawio, svg = hops_fixture(tmp)
+    got = layout_svg.measure(drawio, svg)
+    lines = layout_svg.report(drawio, got)
+    problems = [] if got.get("crossing_pairs") == [("v", "h")] else [f"pairs {got.get('crossing_pairs')}"]
+    if not lines[0].startswith("layout: clean (1 crossings") or '  crossings: "F" -> "G" with "K" -> "M"' not in lines:
+        problems.append(f"report: {lines}")
+    return problems
+
+
+def svg_steps(tmp):
+    """A jog, a hook at the arrowhead and a kink a pixel off straight are named with the end they are near; a straight edge, a
+    self loop and a rounded edge are not."""
+    import layout_svg
+    d = drawio_lib.Diagram()
+    boxes = {"a": (40, 40), "b": (40, 200), "c": (240, 40), "e": (240, 200), "f": (440, 40), "g": (520, 200),
+             "h": (640, 40), "i": (640, 200), "j": (0, 300), "k": (60, 420)}
+    for cid, (x, y) in boxes.items():
+        d.box(cid, f"{cid.upper()} box", x, y, 100, 40)
+    d.edge("a", "b", id="s1")                                        # a 10 px jog near a
+    d.edge("c", "e", id="s2")                                        # 0.8 px off vertical near e
+    d.edge("f", "g", id="s3")                                        # a 10 px hook before the arrowhead
+    d.edge("h", "i", id="s4")                                        # straight
+    d.edge("h", "h", exit=(1, 0.25), entry=(1, 0.75), points=[(760, 50), (760, 70)], id="s5")   # self loop
+    d.edge("j", "k", extra="rounded=1;", id="s6")                    # rounded corner
+    drawio = d.save(os.path.join(tmp, "steps.drawio"))
+    svg = SVG_HEAD.format(w=800, h=480) + "".join(vertex_svg(c, x, y, 100, 40, (x + 1, y + 12, 98, 17)) for c, (x, y) in boxes.items())
+    svg += edge_svg("s1", [(90, 80), (90, 120), (100, 120), (100, 200)]) + edge_svg("s2", [(290, 80), (290, 150), (290.8, 200)])
+    svg += edge_svg("s3", [(490, 80), (490, 190), (570, 190), (570, 200)]) + edge_svg("s4", [(690, 80), (690, 200)])
+    svg += edge_svg("s5", [(740, 50), (760, 50), (760, 70), (740, 70)])
+    svg += edge_svg("s6", [(40, 320), (90, 420)], d="M 40 320 L 80 320 Q 90 320 90 330 L 90 420") + SVG_TAIL
+    got = layout_svg.measure(drawio, svg)
+    want = [("s1", "a"), ("s2", "e"), ("s3", "g")]
+    problems = [] if got.get("steps") == want else [f"steps {got.get('steps')}, expected {want}"]
+    lines = layout_svg.report(drawio, got)
+    if not any('makes a small step near "G box"' in x for x in lines):
+        problems.append(f"report: {lines}")
+    return problems
+
+
+def svg_better_routes(tmp):
+    """A free straight or one-bend route is suggested with the exit and entry that give it; one blocked by a shape, by text or
+    by an extra crossing is not, nor one between a container and its own child."""
+    import layout_svg
+    d = drawio_lib.Diagram()
+    boxes = {"a": (40, 40), "b": (100, 200), "c": (240, 40), "e": (260, 200), "f": (440, 40), "g": (460, 200),
+             "h": (640, 40), "i": (660, 200), "j": (40, 300), "k": (300, 420)}
+    for cid, (x, y) in boxes.items():
+        d.box(cid, f"{cid.upper()} box", x, y, 100, 40)
+    d.box("x", "X", 280, 110, 40, 30)                                # on c -> e's straight line
+    d.box("t", "note", 480, 120, 40, 20, "text")                     # text on f -> g's straight line
+    d.box("p", "P", 600, 120, 20, 20)
+    d.box("q", "Q", 780, 120, 20, 20)
+    d.container("n", "N group", 40, 560, 300, 120)
+    d.box("o", "O box", 20, 60, 100, 40, parent="n")
+    for eid, s, t in (("r1", "a", "b"), ("r2", "c", "e"), ("r3", "f", "g"), ("r4", "h", "i"), ("z", "p", "q"), ("r5", "j", "k"),
+                      ("r6", "n", "o")):
+        d.edge(s, t, id=eid)
+    drawio = d.save(os.path.join(tmp, "routes.drawio"))
+    svg = SVG_HEAD.format(w=840, h=700) + "".join(vertex_svg(c, x, y, 100, 40, (x + 1, y + 12, 98, 17)) for c, (x, y) in boxes.items())
+    svg += vertex_svg("x", 280, 110, 40, 30, (281, 118, 38, 14)) + vertex_svg("t", 480, 120, 40, 20, (480, 120, 40, 20))
+    svg += vertex_svg("p", 600, 120, 20, 20, (601, 122, 18, 14)) + vertex_svg("q", 780, 120, 20, 20, (781, 122, 18, 14))
+    svg += container_svg("n", 40, 560, 300, 120, (41, 566, 298, 17), vertex_svg("o", 60, 620, 100, 40, (61, 632, 98, 17)))
+    for eid, route in (("r1", [(70, 80), (70, 140), (150, 140), (150, 200)]), ("r2", [(250, 80), (250, 170), (330, 170), (330, 200)]),
+                       ("r3", [(450, 80), (450, 170), (530, 170), (530, 200)]),
+                       ("r4", [(650, 80), (650, 100), (800, 100), (800, 170), (700, 170), (700, 200)]), ("z", [(620, 130), (780, 130)]),
+                       ("r5", [(90, 340), (90, 380), (200, 380), (200, 440), (300, 440)]), ("r6", [(40, 600), (20, 600), (20, 640), (60, 640)])):
+        svg += edge_svg(eid, route)
+    got = layout_svg.measure(drawio, svg + SVG_TAIL)
+    want = [("r1", 2, 0, (0.8, 1), (0.2, 0)), ("r5", 2, 0, (1, 0.5), (0.5, 0))]
+    problems = [] if got.get("better") == want else [f"better {got.get('better')}, expected {want}"]
+    lines = layout_svg.report(drawio, got)
+    if not any('"A box" -> "B box" could run with 2 fewer bends: exit=(0.8, 1), entry=(0.2, 0)' in x for x in lines):
+        problems.append(f"report: {lines}")
+    return problems
 
 
 def defects_drawio(tmp):
@@ -367,7 +636,8 @@ def svg_defects(tmp):
             "label_overlap": [("e4", "k")], "overflow": ["d"], "shared": [("e1", "e3")], "crossings": 1, "size": (640, 460)}
     problems = [f"{key}: {got.get(key)}, expected {value}" for key, value in want.items() if got.get(key) != value]
     lines = layout_svg.report(drawio, got)
-    if not lines[0].startswith("layout: ") or lines[0].startswith("layout: clean") or len(lines) > 7 or not any("C box" in x for x in lines):
+    if (not lines[0].startswith("layout: ") or lines[0].startswith("layout: clean") or len(lines) > layout_svg.SHOW + 2
+            or not any("C box" in x for x in lines)):
         problems.append(f"defect report: {lines}")
     clean = layout_svg.measure(drawio, defects_svg(clean=True))
     problems += [f"clean {key}: {clean.get(key)}" for key in want if key not in ("crossings", "size") and clean.get(key)]
@@ -689,6 +959,18 @@ REGRESSIONS = [
     ("skill: the worked example builds; SKILL.md names real commands only", skill_docs),
     ("layout svg: shapes, labels and routes read from draw.io's SVG export", svg_cells),
     ("layout svg: defects named by their cells, lifelines, frames and the legend's rows left out", svg_defects),
+    ("layout svg: a line jump is read as a straight piece, its crossing counted once", svg_hops),
+    ("layout svg: small steps, hooks and kinks named by the end they are near", svg_steps),
+    ("layout svg: a free straight or one-bend route is suggested with its exit and entry, a blocked one is not", svg_better_routes),
+    ("layout svg: crossing edges named in pairs, not counted as a problem", svg_crossing_pairs),
+    ("layout svg: two edges between the same boxes are never both sent onto one line", svg_twin_routes),
+    ("layout svg: a suggestion never crosses one suggested before it", svg_joint_suggestions),
+    ("layout svg: a route that would make a small step is never suggested", svg_candidate_steps),
+    ("layout svg: the gap before a big arrowhead is no hook, a real hook is", svg_arrowhead_gap),
+    ("layout svg: straight routes to diamonds only through the centre; a flat box does not crash", svg_round_ends),
+    ("helper: line jumps on every edge, anchors a few px out of line lined up", helper_ends),
+    ("helper: an anchor on a diamond is never moved, and lined up to only at its centre", helper_round_ends),
+    ("helper: an edge to an unknown id is named, also with exit and entry", helper_unknown_end),
     ("layout svg: class boxes and the legend are obstacles, a cut-off row does not fit", svg_classes),
     ("layout: an SVG that cannot be measured is never reported clean", svg_unmeasured),
     ("build: without draw.io the .drawio is built and the layout is not measured", no_drawio),

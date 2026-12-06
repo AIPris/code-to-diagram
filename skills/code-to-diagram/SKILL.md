@@ -60,12 +60,15 @@ d.edge(check, missing, "no", exit=(1, 0.5), entry=(0, 0.5))
 - `shape:` the picture is a long strip; fitted to a screen its text becomes too small. Follow its advice.
 - `names:` code-like names in the labels (every word of a class or table box) that do not occur in the `# src:` files: misspelled or invented. Fix the label, or add the file that defines it to `# src:`. `NOT CHECKED`: no `# src:` path exists.
 - `imports:` solid arrows between shapes that name source files, checked against the files' real imports (either direction). Fix the arrow, or draw a relation that is not an import dashed.
-- `layout:` defects measured on the picture draw.io drew, each naming the shapes, edges and labels involved (an edge without a label as `"A" -> "B"`). `clean` means none; crossings are only counted, keep them few.
+- `layout:` defects measured on the picture draw.io drew, each naming the shapes, edges and labels involved (an edge without a label as `"A" -> "B"`). `clean` means none.
   - `X runs through Y`: an edge crosses a shape it does not connect. Move the shape, or give the edge `points` round it.
   - `X runs through the text of Y`: an edge crosses a label or a container title. Move the edge, or the label (`label_x`, `label_dx`); keep a spine clear of the container titles it passes.
   - `label of X lies on Y`: move that label along or beside its edge, or make room.
   - `text of X does not fit its box`: it spills out, or a class row is cut off at the right edge. Make the box bigger (`w=`) or the text shorter.
   - `X and Y run on top of each other`: two edges share a line; move one apart.
+  - `X makes a small step near Y`: a jog, a hook just before the arrowhead, or a line a pixel off straight. Line the edge's ends up (same x for a vertical edge, same y for a horizontal one) or give it room.
+  - `X could run with N fewer bends (crossings): exit=(..), entry=(..)`: a free straight or one-bend route exists. Use those values and drop the edge's `points`.
+  - `crossings: X with Y; ...`: the edges that cross; draw.io draws a jump at each. Not a problem by itself: remove the ones a move or a reroute avoids.
   - `NOT MEASURED`: draw.io is missing or failed, or its SVG could not be read; judge the layout from the PNG alone. `labels NOT MEASURED`: shapes and edges were measured, labels were not; check the labels in the PNG.
 - `png: <path> (WxH, verified complete)`: read this file, never an older one. `png: NOT CREATED - ...`: no PNG exists, so do not read one. The `.drawio` is complete; say so in the report.
 
@@ -76,7 +79,7 @@ d.edge(check, missing, "no", exit=(1, 0.5), entry=(0, 0.5))
 - Labels of about 30 characters at most, names exactly as in the code; detail goes into class rows or a note, not into long labels.
 - A solid arrow between two file shapes means "imports". Draw calls, data flow and other relations dashed.
 - Flowcharts: one terminator per distinct outcome; label every decision edge (`yes`/`no`, or the condition).
-- Size each box to its label (about 7 px per character and 17 px per line at font 12), keep 40 px or more between shapes, and put linked shapes on one centre line so their edges run straight.
+- Size each box to its label (about 7 px per character and 17 px per line at font 12), keep 40 px or more between shapes, and put linked shapes on one centre line so their edges run straight; where they cannot, one bend (`exit` on one side, `entry` on the side facing it). On an edge with `exit` and `entry`, ends up to 10 px out of line are lined up for you (on a diamond or an ellipse only at the centre of a side), and every crossing gets a line jump.
 - Aim for roughly the proportions of a screen. A long chain reads better turned, or split by phase into containers.
 
 ## Updating

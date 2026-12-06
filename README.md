@@ -45,8 +45,9 @@ other. This skill splits the job between the two:
   sequence diagrams get grouped lifelines and UML frames. The model never writes XML.
 - **The layout is measured, not guessed.** Each build exports the diagram as SVG through draw.io and reports, by name,
   edges that run through a shape, lines through a label or a container title, labels lying on a shape or on another
-  label, text spilling out of its box, edges drawn on top of each other, and crossings. The agent fixes what the report
-  names, then looks at the PNG.
+  label, text spilling out of its box, edges drawn on top of each other, small steps near an arrowhead, routes with
+  needless bends or crossings (with the exit and entry to use), and which edges cross. Every crossing is drawn with a line
+  jump. The agent fixes what the report names, then looks at the PNG.
 - **Genuinely editable.** The `.drawio` is plain uncompressed XML. Move a box and its arrows follow; groups move with
   their contents. Keep working in draw.io, diagrams.net or the VS Code draw.io extension.
 - **Checked against your code.** Every code name in a label must exist in the source files the build script names, and
@@ -67,7 +68,7 @@ other. This skill splits the job between the two:
 ### Import / dependency graph
 
 The skill's own modules: scanned with `c2d.py deps skills/code-to-diagram/scripts --exclude selftest`, laid out with the
-layered pattern (what imports sits above what it imports), then built with `c2d.py build`. All 6 solid arrows between
+layered pattern (what imports sits above what it imports), then built with `c2d.py build`. All 7 solid arrows between
 modules were checked against real imports.
 
 <p align="center">
@@ -259,7 +260,7 @@ flowchart TD
 | `c2d.py` | The command line: `build`, `deps`, `check`, `digest`, `png` |
 | `drawio_lib.py` | The helper build scripts use: shapes, containers, class and table boxes, legends, glued edges, lifelines, messages and frames. It writes the XML |
 | `validate_drawio.py` | Structural checks: glued edges, overlaps, clipped rows, label escaping |
-| `layout_svg.py` | Measures the layout on draw.io's SVG export: edges through shapes, lines through labels, labels on shapes and labels, spilled text, shared lines, crossings |
+| `layout_svg.py` | Measures the layout on draw.io's SVG export: edges through shapes, lines through labels, labels on shapes and labels, spilled text, shared lines, small steps, routes with needless bends or crossings (with the exit and entry to use), crossing pairs |
 | `drawio_model.py`, `facts.py` | Read the built diagram back and check its names and import arrows against the source |
 | `deps.py` | The import scanner for JavaScript, TypeScript and Python |
 | `render.py` | draw.io desktop export to SVG and to a verified, complete PNG |

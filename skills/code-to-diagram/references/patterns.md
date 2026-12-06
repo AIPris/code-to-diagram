@@ -113,7 +113,7 @@ When: types or tables with fields and the relations between them.
 
 - Text at font 12: about 7 px per character and 17 px per line. Size each box to its label (`text_width` in `drawio_lib`), with 16 px or more to spare.
 - At least 40 px between shapes, 60 px or more where an edge with a label runs between them.
-- Linked shapes share a centre line, so their edge is straight; a few pixels off already puts a kink in it.
+- Linked shapes share a centre line, so their edge is straight; on an edge with `exit` and `entry` the helper lines up ends up to 10 px apart (on a diamond or an ellipse only at the centre of a side), more than that puts a step in the edge.
 - Side branches: set `exit` and `entry` on the edge. Give a return edge that must clear other shapes `points`.
 - Inside a container, children use coordinates relative to the container; edges stay absolute.
 - Leave no large empty areas. Put the legend in a corner the layout leaves free.

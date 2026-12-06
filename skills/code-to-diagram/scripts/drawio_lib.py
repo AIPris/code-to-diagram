@@ -40,7 +40,10 @@ SHAPES = {
     "line": "line;strokeWidth=1;dashed=1;html=1;fillColor=none;strokeColor=#666666;",
     "frame": "shape=umlFrame;whiteSpace=wrap;html=1;pointerEvents=0;fontStyle=1;fillColor=none;strokeColor=#666666;",   # UML fragment: its label sits in the tab (style width/height)
 }
-EDGE_BASE = "edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;"
+EDGE_BASE = ("edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;"
+             "jumpStyle=arc;jumpSize=6;")                      # a hop where an edge crosses one drawn before it
+SNAP = 10       # an exit and an entry facing each other this close to one line are put on it: the edge runs straight
+CORNER = 4      # ... unless the moved anchor would come closer than this to a corner of its side
 EDGES = {
     "flow": "endArrow=classic;",
     "plain": "endArrow=none;",
@@ -118,6 +121,27 @@ def _num(v):
 def _colors(color, fill, stroke):
     f, s = PALETTE.get(color, PALETTE["blue"])
     return fill or f, stroke or s
+
+
+def style_value(style, key):
+    """The value of key in a draw.io style string, or None; the last one wins, as in draw.io."""
+    value = None
+    for part in style.split(";"):
+        k, _, v = part.partition("=")
+        if k == key:
+            value = v
+    return value
+
+
+ROUND = ("ellipse", "rhombus", "triangle", "hexagon", "cloud", "doubleEllipse")
+
+
+def rect_perimeter(style):
+    """Does an anchor on this shape sit where its fraction says (a box, cylinder or parallelogram)? draw.io moves an anchor
+    of an ellipse, diamond, cloud, triangle or hexagon onto its outline, so only the centre of a side is exact there."""
+    names = {part for part in style.split(";") if part and "=" not in part}
+    return not (names & set(ROUND) or style_value(style, "shape") in ROUND
+                or (style_value(style, "perimeter") or "").startswith(ROUND))
 
 
 def _anchor(kind, spec):
@@ -315,12 +339,60 @@ class Diagram:
         return id
 
     # -- output ------------------------------------------------------------------------------------------------
+    def _abs_box(self, cid):
+        """(x, y, w, h) of a shape in absolute pixels: its coordinates plus those of every container around it."""
+        cells = {el.get("id"): el for el in self._cells}
+        x = y = 0.0
+        el = cells[cid]
+        g = el.find("mxGeometry")
+        w, h = float(g.get("width", 0)), float(g.get("height", 0))
+        while el is not None:
+            g = el.find("mxGeometry")
+            x, y = x + float(g.get("x", 0)), y + float(g.get("y", 0))
+            el = cells.get(el.get("parent"))
+        return x, y, w, h
+
+    def _snap_ends(self):
+        """Put the exit and entry of an edge on one line when they face each other (bottom to top, right to left and back)
+        and are at most SNAP px apart, so the edge runs straight instead of making a kink or a small step before its
+        arrowhead. The entry moves; the exit moves instead when the entry would come within CORNER px of a corner. Only an
+        anchor on a box-like shape moves, and only to one that sits where its fraction says (on a diamond or an ellipse,
+        the centre of a side). Edges with points, self loops and sequence messages are left as they are."""
+        keys = ("exitX", "exitY", "entryX", "entryY")
+        styles = {el.get("id"): el.get("style", "") for el in self._cells}
+        for el in self._cells:
+            style, src, tgt = el.get("style", ""), el.get("source"), el.get("target")
+            if (el.get("edge") != "1" or src == tgt or style_value(style, "edgeStyle") == "none"
+                    or el.find("mxGeometry/Array") is not None or any(style_value(style, k) is None for k in keys)):
+                continue
+            fx, fy, gx, gy = (float(style_value(style, k)) for k in keys)
+            (sx, sy, sw, sh), (tx, ty, tw, th) = self._abs_box(src), self._abs_box(tgt)
+            if (fy, gy) == (1, 0) and ty >= sy + sh or (fy, gy) == (0, 1) and ty + th <= sy:
+                axis, (s_lo, s_len, t_lo, t_len) = 0, (sx, sw, tx, tw)          # a vertical edge: line up x
+            elif (fx, gx) == (1, 0) and tx >= sx + sw or (fx, gx) == (0, 1) and tx + tw <= sx:
+                axis, (s_lo, s_len, t_lo, t_len) = 1, (sy, sh, ty, th)          # a horizontal edge: line up y
+            else:
+                continue
+            out_at, in_at = s_lo + (fx, fy)[axis] * s_len, t_lo + (gx, gy)[axis] * t_len
+            if not 1e-6 < abs(out_at - in_at) <= SNAP:
+                continue
+            exact_s, exact_t = rect_perimeter(styles[src]), rect_perimeter(styles[tgt])     # where an anchor may move
+            fixed_s, fixed_t = exact_s or (fx, fy)[axis] == 0.5, exact_t or (gx, gy)[axis] == 0.5  # where one may be lined up to
+            if exact_t and fixed_s and CORNER <= out_at - t_lo <= t_len - CORNER:
+                key, value = keys[2 + axis], (out_at - t_lo) / t_len
+            elif exact_s and fixed_t and CORNER <= in_at - s_lo <= s_len - CORNER:
+                key, value = keys[axis], (in_at - s_lo) / s_len
+            else:
+                continue
+            el.set("style", re.sub(rf"(^|;){key}=[^;]*", lambda m: f"{m.group(1)}{key}={value:.6f}", style))
+
     def xml(self):
         for el in self._cells:                                   # glued edges: every end must exist
             for end in ("source", "target"):
                 ref = el.get(end)
                 if ref is not None and ref not in self._ids:
                     raise ValueError(f"edge {el.get('id')!r}: {end} {ref!r} is not a shape id")
+        self._snap_ends()
         attrs = dict(dx="1200", dy="800", grid="1", gridSize="10", guides="1", tooltips="1", connect="1", arrows="1", fold="1",
                      page="1", pageScale="1", pageWidth=str(int(self.width)), pageHeight=str(int(self.height)), math="0", shadow="0")
         mxfile = ET.Element("mxfile", {"host": "app.diagrams.net", "agent": "code-to-diagram"})
