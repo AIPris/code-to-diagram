@@ -1,6 +1,6 @@
 # Editing a .drawio file in place
 
-Only needed when the user hand-edited a diagram and wants a small change that must keep their layout. Otherwise change the `.mmd` and rebuild.
+Only needed when the user hand-edited a diagram and wants a small change that must keep their layout. Otherwise change the build script and rebuild.
 
 The file is uncompressed `mxfile > diagram > mxGraphModel > root`. Cells `id="0"` and `id="1"` are the root and layer; every other cell has `parent="1"` or a container id.
 

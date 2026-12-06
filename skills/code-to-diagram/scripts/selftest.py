@@ -1,130 +1,27 @@
 #!/usr/bin/env python3
-"""Regression check for the skill's own scripts: python selftest.py  (no draw.io needed, writes to a temp dir).
+"""Regression check for the skill's own scripts: python selftest.py [part of a check's name]  (no draw.io needed).
 
-Builds one small sample of every diagram type, validates the XML, and checks a few properties that earlier versions
-got wrong: edges glued to shapes, labels with "<" survive, no edge or label ends up pointing at a missing shape, and the
-lines come out clean (no kinks, no edges on top of each other, none through a node or a container title).
+Each check builds what it needs in a temporary directory: build scripts and their reports, the .drawio the helper
+writes, the layout measured on SVG exports written the way draw.io writes them, names and import arrows checked
+against small source trees, and the import scanner's text.
 """
+import base64
 import contextlib
 import io
 import os
 import re
 import sys
+import struct
 import tempfile
 import xml.etree.ElementTree as ET
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import c2d  # noqa: E402
 import deps  # noqa: E402
-import digest_drawio  # noqa: E402
 import drawio_lib  # noqa: E402
-import emit  # noqa: E402
 import facts  # noqa: E402
-import labels  # noqa: E402
-import mermaid  # noqa: E402
-import metrics  # noqa: E402
-import routing  # noqa: E402
 from validate_drawio import validate  # noqa: E402
-import sequence  # noqa: E402
-
-SAMPLES = {
-    "flow": """flowchart TD
-  A([Request]) --> B{Switch on?}
-  B -->|yes| C[Check List<Order>]
-  B -->|no| D([404]):::red
-  C --> E{Origin ok?}
-  E -->|no| F([403]):::red
-  E -->|yes| G([201])
-  subgraph S [Handler]
-    C
-    E
-  end
-""",
-    "decisions": """flowchart TD
-  A([POST /login]) --> B{Body valid?}
-  B -->|yes| C[Look up user]
-  B -->|no| E1([400])
-  C --> D{User found?}
-  D -->|yes| F[Verify password]
-  D -->|no| E2([401])
-  F --> G{Hash matches?}
-  G -->|yes| H[Create session]
-  G -->|no| I[Count failed attempt]
-  I --> J{More than 5?}
-  J -->|yes| K[Lock account]
-  J -->|no| E2
-  K --> E3([423])
-  H --> M([200])
-  subgraph S [Session handling]
-    H
-  end
-""",
-    "calls": """flowchart TD
-  main --> load_config
-  main --> run_server
-  run_server --> handle
-  handle --> auth
-  handle --> route
-  route --> list_items
-  route --> create_item
-  create_item --> validate
-  create_item --> db_write
-  list_items --> db_read
-  auth --> db_read
-  validate --> schema
-  db_write --> log
-  db_read --> log
-  handle --> log
-  load_config --> schema
-""",
-    "fan": """flowchart TD
-  hub --> a
-  hub --> b
-  hub --> c
-  hub --> d
-  hub --> e
-  hub --> f
-  hub --> g
-  hub --> h
-  hub --> i
-""",
-    "state": """stateDiagram-v2
-  [*] --> LOADING
-  LOADING --> MENU : boot
-  MENU --> PLAYING : start
-  PLAYING --> PAUSED : pause
-  PAUSED --> PLAYING : resume
-  PLAYING --> [*]
-""",
-    "sequence": """sequenceDiagram
-  autonumber
-  participant U as User
-  participant A as API
-  U->>A: POST /login
-  alt valid
-    A-->>U: 200
-  else invalid
-    A-->>U: 401
-  end
-  A->>A: audit()
-  Note over U,A: done
-""",
-    "class": """classDiagram
-  class Body { <<interface>>
-    +x: number }
-  class Entity { +hit() void }
-  Body <|-- Entity
-  Entity "1" --> "*" Body : holds
-""",
-    "er": """erDiagram
-  users ||--o{ posts : writes
-  users { INTEGER id PK
-    TEXT name }
-  posts { INTEGER id PK
-    INTEGER user_id FK }
-""",
-}
-
 
 def tree(root, files):
     """Create {relative path: text} under root; -> the created paths, in order."""
@@ -138,494 +35,15 @@ def tree(root, files):
     return out
 
 
-def build_output(mmd):
-    """What `c2d.py build --no-png` prints for a spec, and its exit code (None if it did not exit normally)."""
+def build_output(mmd, flags=("--no-png",)):
+    """What `c2d.py build` prints for a build script (by default with --no-png), and its exit code (None if it did not exit normally)."""
     out, code = io.StringIO(), None
     with contextlib.redirect_stdout(out):
         try:
-            c2d.cmd_build([mmd, "--no-png"])
+            c2d.cmd_build([mmd, *flags])
         except SystemExit as e:
             code = e.code
     return out.getvalue(), code
-
-
-def many_missing_names(tmp):
-    """Any number of names missing from the source is a warning: the build prints ten, a summary, and carries on."""
-    problems = []
-    for n in (0, 1, 10, 11, 25):
-        nodes = "".join(f'  N{i}["missing_name_{i}"]\n' for i in range(n))
-        _, mmd = tree(tmp, {f"m{n}/source.py": "", f"m{n}/spec.mmd": f'%% src: "{os.path.join(tmp, f"m{n}", "source.py")}"\nflowchart TB\n{nodes}  K[ok]\n'})
-        text, code = build_output(mmd)
-        shown = len(re.findall(r"^  missing_name_\d+ ", text, re.M))
-        if code != 0:
-            problems.append(f"{n} missing: build exited {code}")
-        if shown != min(n, 10):
-            problems.append(f"{n} missing: {shown} listed, expected {min(n, 10)}")
-        if (f"... +{n - 10} more" in text) != (n > 10):
-            problems.append(f"{n} missing: wrong overflow summary")
-    return problems
-
-
-def names_missing(label, *paths):
-    """The names in a node label that `facts.check` cannot find under paths."""
-    res = facts.check(mermaid.parse(f'flowchart TB\n A["{label}"]\n'), list(paths))
-    return [tok for tok, _ in res[1]]
-
-
-def whole_name_matching(tmp):
-    """A name counts as found only as a whole identifier or file name, not inside a longer one."""
-    tree(tmp, {"a/source.py": "def load_users():\n    my_user_id = 1\n    ids = user_ids\n", "a/main.js": "", "b/domain.js": ""})
-    a, b = os.path.join(tmp, "a"), os.path.join(tmp, "b")
-    problems = []
-    for label, where, want in (("load_users", a, []), ("load_user", a, ["load_user"]),             # singular of a plural name
-                               ("my_user_id", a, []), ("user_id", a, ["user_id"]),                 # suffix of a longer name
-                               ("user_ids", a, []), ("load_users_all", a, ["load_users_all"]),    # prefix of the claimed name
-                               ("main.js", a, []), ("main.js", b, ["main.js"])):                  # domain.js is not main.js
-        got = names_missing(label, where)
-        if got != want:
-            problems.append(f"{label} in {os.path.basename(where)}/: missing {got}, expected {want}")
-    return problems
-
-
-def unlisted_extensions(tmp):
-    """Any text file is searched for names, whatever its extension; a binary file is reported as not read."""
-    tree(tmp, {"mod.psm1": "function Get-UserThing { param($UserName) }\n", "app.vb": "Sub RunJob_Now()\n"})
-    with open(os.path.join(tmp, "blob.bin"), "wb") as fh:
-        fh.write(bytes([0, 1, 2]))
-    res = facts.check(mermaid.parse('flowchart TB\n A["UserThing"]\n B["RunJob_Now"]\n'), [tmp])
-    problems = []
-    if res[1]:
-        problems.append(f"names in .psm1/.vb files reported missing: {res[1]}")
-    if res[4] != ["blob.bin"]:
-        problems.append(f"skipped files: {res[4]}, expected ['blob.bin']")
-    return problems
-
-
-def container_titles(tmp):
-    """A route through a container's title text is counted; the build then routes edges round titles where that stays straight."""
-    title, beside = (60, 40, 80, 30), (150, 40, 80, 30)
-    seen = metrics.evaluate({0: [(100, 0), (100, 100)]}, {}, [("a", "b", False)], [], 0, (200, 200), None, {"g": title, "h": beside})["title_hits"]
-    problems = [] if seen == 1 else [f"a route through a title: title_hits {seen}, expected 1"]
-    for what, spec in (("an edge entering a container", """flowchart TD
- S([start])
- subgraph G [A rather long container title here]
-  X[step one]
-  Y{check?}
-  X --> Y
- end
- S --> X
- Y -->|no| Z([done])
-"""), ("a loop on a node of a container", """flowchart LR
- subgraph G [Group]
-  A[one]
-  B[two]
- end
- A --> A
-""")):
-        model = mermaid.parse(spec)
-        emit.build(model)
-        report = model.layout_report
-        if report["title_hits"] or report["detour"] or report["jogs"] > 1:         # the one kink allowed is Y -> Z, beside the diamond
-            problems.append(f"{what}: {report['title_hits']} titles struck, {report['jogs']} kinks, {report['detour']} detours")
-    return problems
-
-
-def hugging_counted(tmp):
-    """A route closer than metrics.CLEARANCE to a node or a container's title text, but not through it, is a near miss, and the build line lists it."""
-    node, title = (100, 100, 100, 60), (60, 40, 80, 30)
-    problems = []
-    for what, ends, line, titles, want in (                                   # -> (node_hits, title_hits, near)
-            ("2 px under a node", ("a", "b"), [(50, 162), (250, 162)], None, (0, 0, 1)),
-            ("along a node's border", ("a", "b"), [(50, 160), (250, 160)], None, (0, 0, 1)),
-            ("2 px inside a node's border", ("a", "b"), [(50, 158), (250, 158)], None, (0, 0, 1)),
-            ("10 px under a node", ("a", "b"), [(50, 170), (250, 170)], None, (0, 0, 0)),
-            ("through a node", ("a", "b"), [(50, 130), (250, 130)], None, (1, 0, 0)),
-            ("2 px under the node it starts at", ("n", "b"), [(50, 162), (250, 162)], None, (0, 0, 0)),
-            ("2 px beside a title", ("a", "b"), [(142, 0), (142, 100)], {"g": title}, (0, 0, 1)),
-            ("through a title", ("a", "b"), [(100, 0), (100, 100)], {"g": title}, (0, 1, 0)),
-            ("20 px beside a title", ("a", "b"), [(160, 0), (160, 100)], {"g": title}, (0, 0, 0)),
-            ("2 px beside the title of the container it ends at", ("a", "g"), [(142, 0), (142, 100)], {"g": title}, (0, 0, 0))):
-        r = metrics.evaluate({0: line}, {"n": node}, [(*ends, False)], ["n"] if titles is None else [], 0, (300, 300), None, titles)
-        if (r["node_hits"], r["title_hits"], r["near"]) != want:
-            problems.append(f"{what}: (node_hits, title_hits, near) {(r['node_hits'], r['title_hits'], r['near'])}, expected {want}")
-    clean = metrics.evaluate({0: [(50, 170), (250, 170)]}, {"n": node}, [("a", "b", False)], ["n"], 0, (300, 300))
-    hug = metrics.evaluate({0: [(50, 162), (250, 162)]}, {"n": node}, [("a", "b", False)], ["n"], 0, (300, 300), label_near=1)
-    if hug["label_near"] != 1 or hug["score"] <= clean["score"]:
-        problems.append(f"near misses do not cost anything: score {hug['score']} against {clean['score']}")
-    found = " | ".join(c2d.layout_findings(hug))
-    for phrase in (f"within {metrics.CLEARANCE} px of a node or container title", "hug a node or container header"):
-        if phrase not in found:
-            problems.append(f"the build line lacks {phrase!r}: {found!r}")
-    if c2d.layout_findings(clean):
-        problems.append(f"a clean report is listed as {c2d.layout_findings(clean)}")
-    return problems
-
-
-def labels_off_headers(tmp):
-    """A label keeps off the title bar of a container and a few px clear of it and of nodes; where it cannot, it is counted."""
-    problems = []
-    edges, boxes = [("a", "b", False)], {"a": (80, -40, 40, 40), "b": (80, 400, 40, 40), "n": (110, 61, 50, 30)}
-    long, short = {0: [(100, 0), (100, 400)]}, {0: [(100, 0), (100, 100)]}          # a short edge has room for one spot only: the middle
-    for what, line, obstacles, bars, want in (                                          # -> (moved off the middle, touching, hugging)
-            ("a bar across the middle", long, [], [(0, 190, 200, 30)], (True, 0, 0)),
-            ("a bar 1.5 px from the middle", long, [], [(0, 211, 200, 30)], (True, 0, 0)),
-            ("a bar along the whole edge", long, [], [(0, 0, 200, 400)], (None, 1, 0)),
-            ("a bar across the only spot", short, [], [(0, 45, 200, 30)], (False, 1, 0)),
-            ("a bar 1.5 px from the only spot", short, [], [(0, 61, 200, 30)], (False, 0, 1)),
-            ("a bar 10 px from the only spot", short, [], [(0, 70, 200, 30)], (False, 0, 0)),
-            ("a node 1.5 px from the only spot", short, ["n"], [], (False, 0, 1))):
-        pos, touching, hugging = labels.place(line, edges, ["yes"], boxes, obstacles, bars)
-        got = (pos[0] != 0 if want[0] is not None else None, touching, hugging)
-        if got != want:
-            problems.append(f"{what}: (moved, touching, hugging) {got}, expected {want}")
-    spec = "flowchart TD\n S([start]) -->|go| X\n subgraph G [Group]\n  X[step one]\n end\n"                  # the label sits where the edge crosses the title bar
-    model, calls, real = mermaid.parse(spec), [], labels.place
-    labels.place = lambda *args: calls.append((args, real(*args))) or calls[-1][1]
-    try:
-        emit.build(model)
-    finally:
-        labels.place = real
-    for (lines, _, texts, _, _, bars), (pos, touching, _) in calls:
-        if len(bars) != 1:
-            problems.append(f"emit passes {len(bars)} title bars to the label placement, expected 1")
-        for idx, rel in pos.items():
-            on_bar = any(labels._overlap(labels.label_rect(texts[idx], lines[idx], (rel + 1) / 2), bar) for bar in bars)
-            if on_bar and not touching:
-                problems.append("a label lies on a title bar and is not counted")
-    if model.layout_report["label_conflicts"] or model.layout_report["label_near"]:
-        problems.append(f"an edge into a container: {model.layout_report['label_conflicts']} labels touch and {model.layout_report['label_near']} hug a title bar")
-    return problems
-
-
-def title_hugs_rerouted(tmp):
-    """An edge that runs along a container's title text, closer than metrics.CLEARANCE, gets a second route clear of it, as one that strikes through does."""
-    boxes = {"S": (200, 0, 120, 40), "G": (100, 100, 300, 200), "X": (130, 160, 240, 50)}
-    title = (200, 100, 57, 30)                                                    # the straight edge S -> X runs 3 px from its right end
-    problems = []
-    for tidy, want in ((False, 1), (True, 0)):
-        plan = routing.route_edges(boxes, [("S", "X", False)], {}, "TB", parents={"X": "G"}, tidy=tidy, titles={"G": title})
-        line = labels.polyline(plan[0], boxes["S"], boxes["X"])
-        got, bends = metrics.near_misses(line, [title], 0), metrics.bends_and_jogs(line)
-        if got != want or metrics.titles_struck(line, [title]) or bends != (0, 0):
-            problems.append(f"{'with' if tidy else 'without'} the second route: {got} near misses, {metrics.titles_struck(line, [title])} strikes, (bends, kinks) {bends}; expected {want}, 0, (0, 0)")
-    return problems
-
-
-def inline_exits(tmp):
-    """Two exits of a decision on opposite sides at one height are counted; staggered or same-side exits are not."""
-    box = (100, 100, 100, 60)
-    got = [metrics._inline_exits(box, exits) for exits in ([(105, 130), (195, 131)], [(105, 120), (195, 150)], [(105, 130), (110, 131)], [(150, 100), (150, 160)])]
-    problems = [] if got == [1, 0, 0, 1] else [f"inline pairs {got}, expected [1, 0, 0, 1]"]
-    chain = {0: [(150, 0), (150, 100)], 1: [(150, 160), (150, 260)]}                # in at the top, out at the bottom: the ordinary way through a decision
-    through = metrics.evaluate(chain, {"d": box}, [("a", "d", False), ("d", "b", False)], [], 0, (300, 300), None, (), ["d"])["inline"]
-    return problems + ([] if through == 0 else [f"a decision with one entry and one exit in line: inline {through}, expected 0"])
-
-
-DECISIONS = {
-    "an edge leaving a decision inside a container": """flowchart TD
- S([start])
- subgraph G [A rather long container title here]
-  X[step one]
-  Y{check?}
-  X --> Y
- end
- S --> X
- Y -->|no| Z([done])
-""",
-    "three exits": """flowchart TD
- A[Review] --> B{Decision}
- B -->|approved| C[Ship]
- B -->|aborted| D[Cancel]
- B -->|retry| E[Again]
-""",
-    "four exits": """flowchart TD
- A[Review] --> B{Decision}
- B -->|a| C[One]
- B -->|b| D[Two]
- B -->|c| E[Three]
- B -->|d| F[Four]
-""",
-    "three entries": """flowchart TD
- A[x] --> D{d}
- B[y] --> D
- C[z] --> D
- D -->|yes| E[e]
- D -->|no| F[f]
-""",
-    "a retry loop with a third exit": """flowchart TD
- A[start] --> B[work]
- B --> C{ok?}
- C -->|yes| D[done]
- C -->|no| B
- C -->|abort| E([stop])
-""",
-    "decisions in a chain": """flowchart TD
- A([in]) --> B{one?}
- B -->|yes| C{two?}
- B -->|no| X([x])
- C -->|yes| D{three?}
- C -->|no| Y([y])
- D -->|yes| Z([z])
- D -->|no| W([w])
-""",
-    "loops round decisions, left to right": """flowchart LR
- A[read] --> B{valid?}
- B -->|yes| C[save]
- B -->|no| D[log]
- D --> A
- C --> E{more?}
- E -->|yes| A
- E -->|no| F([end])
-""",
-}
-RETRY = """flowchart {}
- A[start] --> B[work]
- B --> C{{ok?}}
- C -->|yes| D[done]
- C -->|no| B
-"""
-LOOP = """flowchart {}
- A[a] --> B{{again?}}
- B -->|loop| B
- B -->|done| C[c]
-"""
-ARRIVAL = {"TD": (0.5, 0), "BT": (0.5, 1), "LR": (0, 0.5), "RL": (1, 0.5)}      # where the way in meets a decision, whichever way the flow runs
-for _d in ARRIVAL:
-    DECISIONS[f"a retry loop, {_d}"] = RETRY.format(_d)
-    DECISIONS[f"a loop on a decision, {_d}"] = LOOP.format(_d)
-VERTICES = {(0.5, 0), (0.5, 1), (0, 0.5), (1, 0.5)}
-
-
-def decision_anchors(tmp, spec):
-    """-> ([(decision id, 'exit'|'entry', (fx, fy))], layout report): where every edge attaches to a decision in the drawing of a spec."""
-    model = mermaid.parse(spec)
-    diagram, _ = emit.build(model)
-    cells = list(ET.parse(diagram.save(os.path.join(tmp, "decisions.drawio"))).getroot().iter("mxCell"))
-    diamonds = {c.get("id") for c in cells if c.get("vertex") and "rhombus" in c.get("style", "")}
-    out = []
-    for c in cells:
-        if not c.get("edge"):
-            continue
-        style = dict(kv.split("=", 1) for kv in c.get("style", "").split(";") if "=" in kv)
-        for end, node in (("exit", c.get("source")), ("entry", c.get("target"))):
-            if node in diamonds:
-                out.append((node, end, (round(float(style[end + "X"]), 3), round(float(style[end + "Y"]), 3))))
-    return out, model.layout_report
-
-
-def vertex_fans(tmp):
-    """Edges leaving one vertex of a decision share its stub on purpose and fan out after it; an arrival lying on top of a departure is not that."""
-    box = (100, 100, 100, 60)
-    fan = {0: [(150, 160), (150, 200), (250, 200), (250, 260)], 1: [(150, 160), (150, 230), (60, 230), (60, 260)]}
-    clash = {0: [(150, 160), (150, 260)], 1: [(150, 300), (150, 160)]}
-    got = [metrics.evaluate(lines, {"d": box}, edges, [], 0, (400, 400), None, (), ["d"])["shared"]
-           for lines, edges in ((fan, [("d", "a", False), ("d", "b", False)]), (clash, [("d", "a", False), ("c", "d", False)]))]
-    plain = metrics.evaluate(fan, {"d": box}, [("d", "a", False), ("d", "b", False)], [], 0, (400, 400))["shared"]       # no decision: the same lines are two edges on top of each other
-    return [] if got == [0, 1] and plain == 1 else [f"shared runs: fan {got[0]}, arrival on a departure {got[1]}, fan at a plain node {plain}; expected 0, 1, 1"]
-
-
-def decision_vertices(tmp):
-    """An edge attaches to a decision at one of its four vertices, never part-way along a side; no vertex serves both an arrival and a departure
-    (the two would read as one line through the corner); and such a decision leaves no exits in line, edges on top of each other, or edges through nodes."""
-    problems = []
-    for what, spec in DECISIONS.items():
-        anchors, report = decision_anchors(tmp, spec)
-        bad = {k: report[k] for k in ("inline", "shared", "node_hits") if report[k]}      # a fan out from a vertex is not a run on top of another
-        if bad:
-            problems.append(f"{what}: {bad}")
-        off = sorted({a for _, _, a in anchors} - VERTICES)
-        if off:
-            problems.append(f"{what}: anchors off the vertices {off}")
-        sides = {}
-        for node, end, a in anchors:
-            sides.setdefault((node, a), set()).add(end)
-        mixed = sorted(k for k, ends in sides.items() if len(ends) > 1)
-        if mixed:
-            problems.append(f"{what}: an arrival and a departure share a vertex {mixed}")
-        if what.startswith("a retry loop,") and sides.get(("C", ARRIVAL[what[-2:]])) != {"entry"}:        # the way in keeps its vertex, the way back leaves by a side
-            problems.append(f"{what}: the vertex the flow arrives at serves {sides.get(('C', ARRIVAL[what[-2:]]))}, expected only the arrival")
-    return problems
-
-
-def sequence_editing(tmp):
-    """A sequence diagram stays editable and measured: each header is grouped with its lifeline, alt/opt/loop/break are umlFrame
-    shapes with the guard beside the tab, and the build reports a layout (a note hiding another lifeline is a defect it names)."""
-    problems = []
-    spec = ("sequenceDiagram\n  participant A as Client\n  participant B as Server\n  A->>B: ping\n  break ping fails\n    B-->>A: error\n  end\n"
-            "  alt cached\n    B->>B: look up\n  else miss\n    B-->>A: 404\n  end\n  loop every 5 s\n    A->>B: poll\n  end\n")
-    (mmd,) = tree(tmp, {"seq/s.mmd": spec})
-    text, _ = build_output(mmd)
-    root = ET.parse(os.path.join(tmp, "seq", "s.drawio")).getroot()
-    cells = {c.get("id"): c for c in root.iter("mxCell")}
-    for pid in "AB":
-        head, life = cells[f"seq-hd-{pid}"], cells[f"seq-ll-{pid}"]
-        group = cells.get(head.get("parent"))
-        if head.get("parent") != life.get("parent") or group is None or group.get("style") != "group":
-            problems.append(f"participant {pid}: the header and the lifeline are not children of one group")
-        elif head.get("parent") in ("0", "1"):
-            problems.append(f"participant {pid}: the group is the page itself")
-    frames = {c.get("value"): c.get("style") for c in cells.values() if "umlFrame" in c.get("style", "")}
-    if sorted(frames) != ["alt", "break", "loop"] or not all(re.search(r"width=\d+;height=\d+;", s) for s in frames.values()):
-        problems.append(f"fragments are not umlFrame shapes with a tab: {frames}")
-    guards = sorted(c.get("value", "") for k, c in cells.items() if k.startswith("seq-fr") and "umlFrame" not in c.get("style", "") and "[" in c.get("value", ""))
-    if len(guards) != 4 or not any("ping fails" in g for g in guards) or any(re.search(r"\b(alt|break|loop)\b", g) for g in guards):
-        problems.append(f"the guards are not texts of their own beside the tabs: {guards}")
-    if "structure: ok (0 errors, 0 warnings)" not in text:
-        problems.append(f"the grouped diagram does not validate: {re.search(r'^structure:.*$', text, re.M)}")
-    layout = re.search(r"^layout: (.*)$", text, re.M)
-    if not layout or "no overlaps" not in layout.group(1):
-        problems.append(f"a clean sequence diagram: the build prints {layout.group(0) if layout else None!r}")
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):                                      # `digest` lists what a hand-made file shows: every participant once
-        digest_drawio.main(os.path.join(tmp, "seq", "s.drawio"))
-    shapes = [l for l in out.getvalue().split("EDGES")[0].splitlines() if l.startswith("- ")]
-    if sorted(shapes) != sorted(["- [box] Client", "- [box] Server", "- [box] alt", "- [box] break", "- [box] loop",
-                                 "- [text] [ping fails]", "- [text] [cached]", "- [text] [miss]", "- [text] [every 5 s]"]):
-        problems.append(f"digest of the sequence diagram lists {shapes}")
-    messy = spec + "  Note right of A: a note long enough to run across the lifeline of the server next to it and hide it\n"
-    (mmd,) = tree(tmp, {"messy/m.mmd": messy})
-    text, _ = build_output(mmd)
-    layout = re.search(r"^layout: (.*)$", text, re.M)
-    if not layout or "no overlaps" in layout.group(1) or "lifeline" not in layout.group(1):
-        problems.append(f"a note over another lifeline: the build prints {layout.group(0) if layout else None!r}")
-    text_box = lambda x, y, own=None: ((x, y, 60, 14), own)
-    line = {7: [(0, 20), (200, 20)]}
-    for what, texts, lines, want in (("two texts side by side", [text_box(0, 0), text_box(100, 0)], {}, 0),
-                                     ("two texts on top of each other", [text_box(0, 0), text_box(30, 4)], {}, 2),
-                                     ("a text touching another by 2 px", [text_box(0, 0), text_box(58, 0)], {}, 0),
-                                     ("a text on the line of another message", [text_box(20, 12)], line, 1),
-                                     ("a text on its own message's line", [text_box(20, 12, 7)], line, 0)):
-        got = sequence.clashes(texts, lines)
-        if got != want:
-            problems.append(f"{what}: {got} clashes, expected {want}")
-    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "examples", "build-pipeline", "build-pipeline.mmd")
-    if os.path.exists(example):
-        model = mermaid.parse(c2d.read_spec(example))
-        emit.build(model)
-        report = getattr(model, "sequence_report", None)
-        if not report or report["clashes"] or report["note_hits"]:
-            problems.append(f"examples/build-pipeline: {report}")
-    return problems
-
-
-def sequence_title_legend(tmp):
-    """`title` and `%% legend:` are drawn for sequence diagrams too, and a flowchart title keeps its edges glued."""
-    problems = []
-    for spec, want in (("%% legend: red=error path\nsequenceDiagram\n title Login flow\n A->>B: hi\n", ("Login flow", "error path")),
-                       ("flowchart TD\n title Pipeline\n A --> B\n", ("Pipeline",))):
-        d, _ = emit.build(mermaid.parse(spec))
-        body = open(d.save(os.path.join(tmp, "t.drawio")), encoding="utf-8").read()
-        problems += [f"{w!r} missing from the drawing of {spec.splitlines()[0]}" for w in want if w not in body]
-    return problems
-
-
-def legend_checks(tmp):
-    """A `%% legend:` is checked against the fills the nodes are drawn with, and an arrow style can be a legend entry."""
-    problems = []
-    flow = ("flowchart TD\n  A([Start]) --> B{Ok?}\n  B -->|yes| C[Work]:::hub\n  B -->|no| D([Stop]):::bad\n"
-            "  classDef hub fill:#dae8fc,stroke:#6c8ebf\n  classDef bad fill:#f8cecc,stroke:#b85450\n  classDef pick fill:#fff2cc\n")
-    state = "stateDiagram-v2\n  [*] --> Idle\n  Idle --> [*]\n  note right of Idle : waiting\n"
-    for what, legend, spec, want in (
-            ("a decision in its default yellow, no entry for it", "hub=work; bad=error", flow, {"#fff2cc": ["B"]}),
-            ("the colour named by a legend key", "hub=work; bad=error; yellow=decision", flow, {}),
-            ("the same colour reached through a class", "hub=work; bad=error; pick=decision", flow, {}),
-            ("no legend at all", "", flow, {}),
-            ("a legend of arrow styles only", "-.->=calls", flow, {}),
-            ("start, end and note shapes, which carry no palette colour", "blue=state", state, {})):
-        model = mermaid.parse((f"%% legend: {legend}\n" if legend else "") + spec)
-        got = emit.legend_gaps(model)
-        if got != want:
-            problems.append(f"{what}: {got}, expected {want}")
-    tree(tmp, {f"src/{n}.py": "".join(f"import {m}\n" for m in imports) for n, imports in
-               {"main": ["a", "b", "c", "d"], "a": ["hub"], "b": ["hub"], "c": ["hub"], "d": ["hub"], "hub": ["leaf"], "leaf": [], "lone": []}.items()})
-    generated = mermaid.parse(deps.mermaid(deps.scan(deps.collect([os.path.join(tmp, "src")], [])), entry=None))
-    if not generated.legend or emit.legend_gaps(generated):
-        problems.append(f"a spec from `deps`: legend {generated.legend}, unexplained fills {emit.legend_gaps(generated)}")
-    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "examples")
-    for name in ("import-graph", "build-pipeline"):
-        path = os.path.join(root, name, name + ".mmd")
-        if os.path.exists(path) and emit.legend_gaps(mermaid.parse(c2d.read_spec(path))):
-            problems.append(f"examples/{name}: unexplained fills {emit.legend_gaps(mermaid.parse(c2d.read_spec(path)))}")
-    for src in ("hub=work; -.->=calls; ==>=hot path", "hub=work;-.-> = calls;==> = hot path"):      # `==>` holds an `=` of its own
-        got = mermaid.parse(f"%% legend: {src}\nflowchart TD\n  A --> B\n").legend
-        if got != [("hub", "work"), ("-.->", "calls"), ("==>", "hot path")]:
-            problems.append(f"legend {src!r} parsed as {got}")
-    (mmd,) = tree(tmp, {"edges/e.mmd": "%% legend: hub=work; -->=imports; -.->=calls; ==>=hot path\nflowchart TD\n  A:::hub --> B\n  classDef hub fill:#dae8fc\n"})
-    text, _ = build_output(mmd)
-    if ", 1 edges," not in text:                                                   # the three sample lines are not edges of the diagram
-        problems.append(f"the built line counts the legend's sample lines as edges: {text.splitlines()[0][-90:]!r}")
-    model = mermaid.parse(c2d.read_spec(mmd))
-    diagram, _ = emit.build(model)
-    path = diagram.save(os.path.join(tmp, "edges", "e.drawio"))
-    cells = {c.get("id"): c for c in ET.parse(path).getroot().iter("mxCell")}
-    samples = [c.get("style", "") for c in cells.values() if c.get("edge") == "1" and c.get("parent") == "legend"]
-    rows = [c.get("style", "") for c in cells.values() if c.get("parent") == "legend" and c.get("vertex") == "1"]
-    if len(samples) != 3 or [("dashed=1" in s, "strokeWidth=3" in s) for s in samples] != [(False, False), (True, False), (False, True)]:
-        problems.append(f"legend sample edges: {samples}")
-    if sum("fillColor=none" in r for r in rows) != 3 or sum("fillColor=#dae8fc" in r for r in rows) != 1:
-        problems.append(f"legend rows: {rows}")
-    errors, warnings, _, _ = validate(path)
-    if errors or warnings:
-        problems.append(f"the legend with arrow samples does not validate: {errors + warnings}")
-    out = io.StringIO()
-    with contextlib.redirect_stdout(out):                                          # `digest` must not take the sample lines for loose edges
-        digest_drawio.main(path)
-    if "FREE-FLOATING" in out.getvalue() or "? -> ?" in out.getvalue() or not re.match(r"\d+ shapes, 1 edges\b", out.getvalue()):
-        problems.append(f"the digest of a legend with arrow samples: {out.getvalue().splitlines()[:1] + [l for l in out.getvalue().splitlines() if '?' in l]}")
-    for what, legend, found in (("unexplained fill", "hub=work; bad=error", True), ("all fills explained", "hub=work; bad=error; yellow=decision", False)):
-        (mmd,) = tree(tmp, {f"gap{found}/g.mmd": f"%% legend: {legend}\n" + flow})
-        text, _ = build_output(mmd)
-        line = re.search(r"^legend: (.*)$", text, re.M)
-        if bool(line) != found or (found and not ("yellow" in line.group(1) and "Ok?" in line.group(1))):
-            problems.append(f"{what}: the build prints {line.group(0) if line else None!r}")
-    return problems
-
-
-def canvas_proportions(tmp):
-    """The build line gives the aspect ratio and the share of the canvas the nodes cover; a strip long enough to be scaled down gets a hint
-    naming a fix that fits it, and a short strip or an ordinary proportion gets none."""
-    problems = []
-    got = (metrics.ratio(3381, 1001), metrics.aspect_text(3381, 1001), metrics.aspect_text(1001, 3381), metrics.aspect_text(100, 100),
-           metrics.fill([(0, 0, 100, 50), (200, 0, 100, 50)], (400, 100)))
-    if got != (3.4, "3.4:1", "1:3.4", "1.0:1", 0.25):
-        problems.append(f"ratio, aspect_text and fill give {got}")
-    chain = lambda direction, n: f"flowchart {direction}\n" + "".join(f" N{i} --> N{i + 1}\n" for i in range(n))
-    cases = (("a long chain left to right", chain("LR", 12), "wide strip", "switch to TD"),
-             ("a long chain top-down", chain("TD", 16), "tall strip", "switch to LR"),
-             ("a wide fan top-down", "flowchart TD\n" + "".join(f" hub --> n{i}\n" for i in range(14)), "wide strip", "group nodes in subgraphs"),
-             ("a sequence of ten participants", "sequenceDiagram\n" + "".join(f" participant P{i}\n" for i in range(10)) + " P0->>P9: hi\n", "wide strip", "drop participants"),
-             ("two nodes, 2.8:1 but small", chain("LR", 1), None, None),
-             ("an ordinary proportion", SAMPLES["calls"], None, None))
-    for k, (what, spec, strip, fix) in enumerate(cases):
-        (mmd,) = tree(tmp, {f"case{k}/x.mmd": spec})
-        model = mermaid.parse(spec)
-        _, (w, h) = emit.build(model)
-        text, _ = build_output(mmd)
-        if f"{int(w)}x{int(h)} px, {metrics.aspect_text(w, h)}" not in text:
-            problems.append(f"{what}: the built line lacks {int(w)}x{int(h)} px, {metrics.aspect_text(w, h)}")
-        found = re.search(r"^shape: (.*)$", text, re.M)
-        hint = found.group(1) if found else None
-        if strip is None and hint is not None:
-            problems.append(f"{what}: unexpected hint {hint!r}")
-        elif strip is not None and not (hint and strip in hint and fix in hint):
-            problems.append(f"{what}: hint {hint!r}, expected one with {strip!r} and {fix!r}")
-        if ("nodes cover" in text) != (model.kind != "sequence"):
-            problems.append(f"{what}: the share of the canvas the nodes cover is {'missing from' if model.kind != 'sequence' else 'reported for'} the built line")
-    two = mermaid.parse(chain("LR", 1))                                                  # the share is the drawn nodes' area over the drawn canvas
-    diagram, (w, h) = emit.build(two)
-    cells = ET.parse(diagram.save(os.path.join(tmp, "two.drawio"))).getroot().iter("mxGeometry")
-    area = sum(float(g.get("width")) * float(g.get("height")) for g in cells if g.get("width")) / (w * h)
-    if abs(two.layout_report["fill"] - area) > 1e-6:
-        problems.append(f"two nodes: fill {two.layout_report['fill']:.4f}, the drawing has {area:.4f}")
-    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "examples")
-    for name in ("import-graph", "build-pipeline"):                                      # shipped examples read well: no hint
-        path = os.path.join(root, name, name + ".mmd")
-        if os.path.exists(path):
-            model = mermaid.parse(c2d.read_spec(path))
-            _, (w, h) = emit.build(model)
-            if c2d.strip_hint(model, w, h):
-                problems.append(f"examples/{name}: {c2d.strip_hint(model, w, h)}")
-    return problems
 
 
 def hand_edits(tmp):
@@ -669,50 +87,6 @@ def hand_edits(tmp):
         got = codes(*cells)
         if got != want:
             problems.append(f"{what}: {got}, expected {want}")
-    return problems
-
-
-def import_arrows(tmp):
-    """A solid arrow between two files is judged by those files' own imports, wherever a same-named file lives."""
-    tree(tmp, {"src/one/a.js": "", "src/b.js": "", "src/c.js": "", "src/d.js": "", "src/two/a.js": "import '../b.js';\nimport '../c.js';\nimport '../d.js';\n"})
-    src = os.path.join(tmp, "src")
-    check = lambda spec: facts.check_edges(mermaid.parse("flowchart TB\n" + spec), [src])
-    one = 'A["src/one/a.js"]'
-    two = 'A["src/two/a.js"]'
-    problems = []
-    for name, got, want in (
-            ("explicit path, no import behind it", check(f' {one} --> B["src/b.js"]\n A --> C["src/c.js"]\n'), (2, [("A", "B"), ("A", "C")], 0)),
-            ("a single arrow is judged too", check(f' {one} --> B["src/b.js"]\n'), (1, [("A", "B")], 0)),
-            ("explicit path, real imports", check(f' {two} --> B["src/b.js"]\n A --> C["src/c.js"]\n'), (2, [], 0)),
-            ("bare file name that fits two files", check(' A["a.js"] --> B["b.js"]\n A --> C["c.js"]\n'), (0, [], 2)),
-            ("group stands for its members", check(f' subgraph G ["core"]\n  B["src/b.js"]\n  C["src/c.js"]\n end\n {two} --> G\n A --> D["src/d.js"]\n'), (2, [], 0))):
-        if got != want:
-            problems.append(f"{name}: {got}, expected {want}")
-    pkgs = {f"{p}/{f}": text for p in ("pkg1", "pkg2") for f, text in (("__init__.py", ""), ("a.py", "from . import b\n"), ("b.py", ""))}
-    root = os.path.join(tmp, "pkgs")
-    tree(root, pkgs)                                              # what deps draws: bare file names inside a "dir/" subgraph
-    spec = deps.mermaid(deps.scan(deps.collect([root], [])), srcs=[root])
-    got = facts.check_edges(mermaid.parse(spec), [root])
-    if got != (4, [], 0):
-        problems.append(f"deps output with two packages of the same file names: {got}, expected (4, [], 0)")
-    return problems
-
-
-def distinct_ids(tmp):
-    """Files and directories whose names differ only in - / _ keep separate nodes and groups through the Mermaid round trip."""
-    tree(tmp, {"src/foo-bar.js": "import './foo_bar.js';\n", "src/foo_bar.js": "", "x/a_b.js": "import '../x_a/b.js';\n", "x_a/b.js": "",
-               "my-dir/p.js": "", "my_dir/q.js": ""})
-    graph = deps.scan(deps.collect([tmp], []))
-    problems = []
-    for groups in (False, True):
-        model = mermaid.parse(deps.mermaid(graph, groups=groups, drop_entry_edges=False))
-        ends = {(model.nodes[e.src].label, model.nodes[e.tgt].label) for e in model.edges}
-        parent = {n.label: model.groups[n.parent].label.rstrip("/").rsplit("/", 1)[-1] for n in model.nodes.values() if n.parent}
-        for what, got, want in (("errors", model.errors, []), ("nodes", len(model.nodes), 6), ("groups", len(model.groups), 5 if groups else 0),
-                                ("edges", ends, {("foo-bar.js", "foo_bar.js"), ("a_b.js", "b.js")}),
-                                ("directory of p.js and q.js", (parent.get("p.js"), parent.get("q.js")), ("my-dir", "my_dir") if groups else (None, None))):
-            if got != want:
-                problems.append(f"{'with' if groups else 'without'} groups, {what}: {got}, expected {want}")
     return problems
 
 
@@ -778,89 +152,565 @@ def python_import_roots(tmp):
     return problems
 
 
+SCRIPT = """# src: "{src}"
+from drawio_lib import Diagram, Html
+d = Diagram()
+d.title("Orders", 40, 20)
+a = d.box("api", "Check List<Order>", 40, 80, 180, 60)
+b = d.box("db", "orders_db", 300, 80, 140, 60, shape="cylinder", color="yellow")
+d.edge(a, b, "reads")
+"""
+
+
+def write_script(tmp, rel, body):
+    """Write a build script under tmp; -> its path."""
+    return tree(tmp, {rel: body})[0]
+
+
+def script_build(tmp):
+    """A build script becomes <slug>.drawio next to it; escaping survives; paths may contain spaces."""
+    src = tree(tmp, {"my src/orders.py": "orders_db = 1\n"})[0]
+    script = write_script(tmp, "diagrams/my orders/orders.py", SCRIPT.format(src=src.replace("\\", "/")))
+    text, code = build_output(script)
+    drawio = script[:-3] + ".drawio"
+    if not os.path.exists(drawio):
+        return [f"no .drawio next to the script; exit {code}; output: {text[-300:]}"]
+    body = open(drawio, encoding="utf-8").read()
+    problems = []
+    for what, ok in (("exit code 0", code == 0), ("a built line", "built " in text), ("structure ok", "structure: ok" in text),
+                     ("< double-escaped", "List&amp;lt;Order&amp;gt;" in body), ("edge glued", 'source="api"' in body and 'target="db"' in body),
+                     ("layout not measured", "layout: NOT MEASURED (--no-png)" in text)):
+        if not ok:
+            problems.append(f"{what} missing; output: {text[-200:]}")
+    return problems
+
+
+def script_errors(tmp):
+    """A broken script: exit 1, one BUILD ERROR line naming the script (and its line where known), no traceback, the old .drawio untouched.
+    Covers what the helper cannot write: an id that is not a string, a label with a control character (a backslash in a path)."""
+    problems = []
+    cases = (("raise ValueError('boom')", "ValueError: boom", 3), ("d = )", "SyntaxError", 3), ("x = 1", "named d", None),
+             ("d = Diagram()\nd.edge('a', 'b')", "is not a shape id", None), ("d = Diagram()\nd.box(1, 'x', 0, 0)", "must be a string", 4),
+             ("d = Diagram()\nd.edge(None, None)", "must be a string", 4), ("import sys\nsys.exit()", "SystemExit", 4),
+             ("d = Diagram()\nd.box('a', 'server\\files.js', 40, 40)", "control character", 4))
+    for i, (body, fragment, line) in enumerate(cases):
+        script = write_script(tmp, f"diagrams/o{i}/o.py", "# src: x\nfrom drawio_lib import Diagram\n" + body + "\n")
+        old = script[:-3] + ".drawio"
+        open(old, "w", encoding="utf-8").write("OLD")
+        text, code = build_output(script)
+        checks = (("exit 1", code == 1), ("BUILD ERROR", "BUILD ERROR" in text), ("script named", "o.py" in text), (fragment, fragment in text),
+                  ("no traceback", "Traceback" not in text), ("old .drawio kept", open(old, encoding="utf-8").read() == "OLD"),
+                  (f"line {line}", not line or f"(line {line})" in text))
+        problems += [f"{body.splitlines()[-1]!r}: {what} failed; output: {text.strip()[-160:]}" for what, ok in checks if not ok]
+    return problems
+
+
+def src_line(tmp):
+    """`# src:` gives paths, quoted ones keep their spaces; none gives []."""
+    problems = []
+    for text, want in (('# src: a/ "my repo/b.js" c.py\nx = 1\n', ["a/", "my repo/b.js", "c.py"]), ("#src:a\n", ["a"]), ("x = 1\n", [])):
+        got = c2d.parse_src(text)
+        if got != want:
+            problems.append(f"{text.splitlines()[0]!r}: {got}, expected {want}")
+    return problems
+
+
+def script_archive(tmp):
+    """A .drawio changed since the last build is kept in history/ before a rebuild replaces it."""
+    script = write_script(tmp, "diagrams/o/o.py", SCRIPT.format(src="nowhere"))
+    build_output(script)
+    with open(script[:-3] + ".drawio", "a", encoding="utf-8") as f:
+        f.write("<!-- hand edit -->\n")
+    build_output(script)
+    hist = os.path.join(os.path.dirname(script), "history")
+    kept = [f for f in os.listdir(hist) if f.endswith(".drawio")] if os.path.isdir(hist) else []
+    return [] if len(kept) == 1 else [f"history/ holds {kept}, expected one .drawio"]
+
+
+
+def skill_docs(tmp):
+    """The worked example builds cleanly with a real container, a decision and a legend; SKILL.md names only real commands."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    skill = os.path.dirname(here)
+    example = os.path.join(skill, "references", "example.py")
+    if not os.path.exists(example):
+        return ["references/example.py is missing"]
+    script = write_script(tmp, "diagrams/example/example.py", open(example, encoding="utf-8").read())
+    text, code = build_output(script)
+    problems = [] if code == 0 and "structure: ok" in text else [f"example build: exit {code}; {text.strip()[-200:]}"]
+    root = ET.parse(script[:-3] + ".drawio").getroot()
+    cells = root.findall(".//mxCell")
+    parents = [c.get("parent") for c in cells]
+    lanes = [c.get("id") for c in cells if "swimlane" in (c.get("style") or "") and "stackLayout" not in (c.get("style") or "")
+             and c.get("id") != "legend" and parents.count(c.get("id")) >= 2]
+    if not lanes:
+        problems.append("no container holding two or more shapes")
+    if not any("rhombus" in (c.get("style") or "") for c in cells):
+        problems.append("no decision")
+    if not any(c.get("id") == "legend" for c in cells):
+        problems.append("no legend")
+    docs = {name: open(os.path.join(skill, *name.split("/")), encoding="utf-8").read() for name in ("SKILL.md", "references/patterns.md")
+            if os.path.exists(os.path.join(skill, *name.split("/")))}
+    if len(docs) != 2:
+        problems.append("references/patterns.md is missing")
+    problems += [f"{name} mentions Mermaid" for name, doc in docs.items() if "mermaid" in doc.lower()]
+    unknown = sorted(set(re.findall(r"c2d\.py\"?\s+(\w+)", docs.get("SKILL.md", ""))) - {"build", "deps", "check", "digest", "png"})
+    if unknown:
+        problems.append(f"SKILL.md names unknown c2d.py commands: {unknown}")
+    return problems
+
+
+SVG_HEAD = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{w}px" height="{h}px" '
+            'viewBox="0 0 {w} {h}"><g><g data-cell-id="0"><g data-cell-id="1">')
+SVG_TAIL = "</g></g></g></svg>"
+
+
+def label_svg(box, text="x", href="data:,"):
+    """A label as draw.io exports it: the HTML in a foreignObject, then a fallback image with the rendered label's box."""
+    x, y, w, h = box
+    return (f'<g><g><switch><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml"><div>{text}</div></div>'
+            f'</foreignObject><image x="{x}" y="{y}" width="{w}" height="{h}" xlink:href="{href}"/></switch></g></g>')
+
+
+def vertex_svg(cid, x, y, w, h, label_box=None, text="x", href="data:,"):
+    return (f'<g data-cell-id="{cid}"><g transform="translate(0.5,0.5)"><rect x="{x}" y="{y}" width="{w}" height="{h}" fill="#dae8fc" '
+            f'stroke="#6c8ebf"/></g>' + (label_svg(label_box, text, href) if label_box else "") + "</g>")
+
+
+def container_svg(cid, x, y, w, h, title_box, inner):
+    """A swimlane: header and body drawn as paths (the body unfilled), the title, then its children nested inside."""
+    return (f'<g data-cell-id="{cid}"><g transform="translate(0.5,0.5)"><path d="M {x} {y + 30} L {x} {y} L {x + w} {y} L {x + w} {y + 30}" '
+            f'fill="#f5f5f5"/><path d="M {x} {y + 30} L {x} {y + h} L {x + w} {y + h} L {x + w} {y + 30}" fill="none"/></g>'
+            + label_svg(title_box) + inner + "</g>")
+
+
+def edge_svg(cid, points, label_box=None):
+    """An edge: its route as an unfilled path, the arrowhead as a filled one whose points lie off the route."""
+    x, y = points[-1]
+    return (f'<g data-cell-id="{cid}"><g transform="translate(0.5,0.5)"><path d="M {" L ".join(f"{px} {py}" for px, py in points)}" '
+            f'fill="none" stroke="#333333"/><path d="M {x} {y} L {x - 3.5} {y - 7} L {x + 3.5} {y - 7} Z" fill="#333333"/></g>'
+            + (label_svg(label_box) if label_box else "") + "</g>")
+
+
+def png_bytes(w, h, ink):
+    """An RGBA PNG with its rows stored as Chromium writes them (Up filter): opaque in the columns of `ink`, clear elsewhere."""
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    first = b"\x02" + b"".join(b"\0\0\0\xff" if x in ink else b"\0\0\0\0" for x in range(w))
+    rows = first + (b"\x02" + b"\0" * 4 * w) * (h - 1)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows))
+            + chunk(b"IEND", b""))
+
+
+def rounded(value):
+    return [rounded(v) for v in value] if isinstance(value, list) else tuple(round(v, 2) for v in value) if isinstance(value, tuple) else value
+
+
+def svg_cells(tmp):
+    """read_svg: a shape's box, a label's box from its fallback image (narrowed to the rendered text), an edge's route without its arrowhead."""
+    import layout_svg
+    png = "data:image/png;base64," + base64.b64encode(png_bytes(400, 8, range(160, 240))).decode()
+    svg = (SVG_HEAD.format(w=400, h=300) + vertex_svg("v", 40, 60, 120, 40, (41, 72, 118, 17), text="„Zurück“")
+           + vertex_svg("t", 100, 150, 100, 20, (100, 150, 100, 20), href=png) + edge_svg("e", [(40, 40), (200, 40)]) + SVG_TAIL)
+    cells = layout_svg.read_svg(svg)
+    want = {("v", "shape"): (40, 60, 120, 40), ("v", "label"): (41, 72, 118, 17), ("t", "label"): (140, 150, 20, 20),
+            ("e", "route"): [(40, 40), (200, 40)], ("e", "label"): None}
+    return [f"{cid} {key}: {rounded(cells.get(cid, {}).get(key))}, expected {value}" for (cid, key), value in want.items()
+            if rounded(cells.get(cid, {}).get(key)) != value]
+
+
+def defects_drawio(tmp):
+    """Shapes a b c d f, a frame fr drawn as a plain box around a b c, a lifeline lf, container k holding g, edges e1-e4, a legend."""
+    d = drawio_lib.Diagram()
+    d.box("fr", "Frame", 20, 20, 400, 160, "rect", "white", style="dashed=1;")
+    for cid, x, y in (("a", 40, 40), ("b", 280, 40), ("c", 160, 120), ("d", 40, 220), ("f", 440, 80)):
+        d.box(cid, f"{cid.upper()} box", x, y, 80, 40)
+    d.box("lf", "", 400, 20, 10, 280, "rect", style="c2d=lifeline;")
+    d.container("k", "Stage two", 40, 300, 300, 120)
+    d.box("g", "G box", 40, 40, 80, 40, parent="k")
+    d.edge("a", "b", id="e1")
+    d.edge("d", "a", "up", id="e2")
+    d.edge("d", "f", "to f", id="e3")
+    d.edge("f", "g", "into", id="e4")
+    d.legend(440, 300, [("calls", None, None, "dashed=1;")], w=160)
+    return d.save(os.path.join(tmp, "defects.drawio"))
+
+
+def defects_svg(clean):
+    """The SVG draw.io would export for defects_drawio, with every defect or none (clean)."""
+    s = SVG_HEAD.format(w=640, h=460) + vertex_svg("fr", 20, 20, 400, 160, (22, 22, 40, 14))
+    s += vertex_svg("a", 40, 40, 80, 40, (41, 52, 78, 17)) + vertex_svg("b", 280, 40, 80, 40, (281, 52, 78, 17))
+    s += vertex_svg("c", 160, 120, 80, 40, (161, 132, 78, 17))
+    s += vertex_svg("d", 40, 220, 80, 40, (41, 232, 78, 17) if clean else (30, 232, 120, 17))         # text spilling out of d
+    s += vertex_svg("f", 440, 80, 80, 40, (441, 92, 78, 17)) + vertex_svg("lf", 400, 20, 10, 280)
+    s += container_svg("k", 40, 300, 300, 120, (41, 306, 298, 17), vertex_svg("g", 80, 340, 80, 40, (81, 352, 78, 17)))
+    if clean:
+        s += edge_svg("e1", [(120, 60), (280, 60)]) + edge_svg("e2", [(80, 220), (80, 80)], (90, 140, 30, 14))
+        s += edge_svg("e3", [(120, 240), (480, 240), (480, 120)], (360, 222, 40, 14))
+        s += edge_svg("e4", [(520, 100), (620, 100), (620, 360), (160, 360)], (440, 352, 40, 16))      # round the legend
+    else:
+        s += edge_svg("e1", [(80, 80), (80, 140), (320, 140), (320, 80)])                   # through c; along e3 at x=80
+        s += edge_svg("e2", [(60, 220), (60, 80)], (170, 122, 60, 12))                       # its label on c
+        s += edge_svg("e3", [(80, 220), (80, 100), (440, 100)], (430, 95, 30, 12))           # crosses e1 and the lifeline; label on its own end f
+        s += edge_svg("e4", [(480, 120), (480, 280), (120, 280), (120, 340)], (100, 308, 40, 14))  # through k's title, its label on it
+    s += ('<g data-cell-id="legend"><g><path d="M 440 328 L 440 300 L 600 300 L 600 328" fill="#ffffff"/></g>' + label_svg((441, 306, 158, 17))
+          + vertex_svg("legend-r0", 440, 328, 160, 26, (480, 333, 60, 16)) + edge_svg("legend-s0", [(448, 341), (500, 341)]) + "</g>")
+    return s + SVG_TAIL
+
+
+def svg_defects(tmp):
+    """measure names each defect by its cells; lifelines, frames and the legend's rows are never reported; a clean layout reports clean."""
+    import layout_svg
+    drawio = defects_drawio(tmp)
+    got = layout_svg.measure(drawio, defects_svg(clean=False))
+    want = {"through": [("e1", "c")], "on_label": [("e4", "k")], "label_on_shape": [("e2", "c"), ("e3", "f")],
+            "label_overlap": [("e4", "k")], "overflow": ["d"], "shared": [("e1", "e3")], "crossings": 1, "size": (640, 460)}
+    problems = [f"{key}: {got.get(key)}, expected {value}" for key, value in want.items() if got.get(key) != value]
+    lines = layout_svg.report(drawio, got)
+    if not lines[0].startswith("layout: ") or lines[0].startswith("layout: clean") or len(lines) > 7 or not any("C box" in x for x in lines):
+        problems.append(f"defect report: {lines}")
+    clean = layout_svg.measure(drawio, defects_svg(clean=True))
+    problems += [f"clean {key}: {clean.get(key)}" for key in want if key not in ("crossings", "size") and clean.get(key)]
+    lines = layout_svg.report(drawio, clean)
+    if not lines[0].startswith("layout: clean (0 crossings") or not 0 < clean.get("fill", 0) < 1:
+        problems.append(f"clean report: {lines}, fill {clean.get('fill')}")
+    return problems
+
+
+def class_drawio(tmp):
+    """Class boxes c1 c2 c3 in a row (c1 with a row too long for it), a box z, edges u (c1 -> c3) and v (c1 -> z), a legend."""
+    d = drawio_lib.Diagram()
+    d.class_box("c1", "Order", ["customer_identifier: string (indexed, not null)"], 40, 40, w=140)
+    d.class_box("c2", "Item", ["id: int"], 240, 40, w=140)
+    d.class_box("c3", "Store", ["id: int"], 440, 40, w=140)
+    d.box("z", "Z box", 440, 200, 80, 40)
+    d.edge("c1", "c3", "uses", id="u")
+    d.edge("c1", "z", id="v")
+    d.legend(200, 180, [("table", *drawio_lib.PALETTE["blue"])], w=160)
+    return d.save(os.path.join(tmp, "classes.drawio"))
+
+
+def class_svg():
+    """The SVG of class_drawio: u runs through c2 and the text of its row, v through the legend, c1's row is cut off at its right edge."""
+    def table(cid, x, title_x, row_ink):
+        row = vertex_svg(f"{cid}-f0", x, 66, 140, 24, (x + 8, 71, row_ink, 17))
+        return container_svg(cid, x, 40, 140, 50, (title_x, 47, 40, 17), row)
+    s = SVG_HEAD.format(w=640, h=300) + table("c1", 40, 90, 128) + table("c2", 240, 290, 28) + table("c3", 440, 490, 28)
+    s += vertex_svg("z", 440, 200, 80, 40, (441, 212, 78, 17))
+    s += edge_svg("u", [(180, 78), (440, 78)], (300, 20, 30, 14)) + edge_svg("v", [(110, 90), (110, 220), (440, 220)])
+    s += container_svg("legend", 200, 180, 160, 54, (241, 186, 78, 17), vertex_svg("legend-r0", 200, 208, 160, 26, (240, 213, 40, 16)))
+    return s + SVG_TAIL
+
+
+def svg_classes(tmp):
+    """Class and table boxes and the legend are obstacles like any shape; a row cut off at its box's right edge does not fit."""
+    import layout_svg
+    got = layout_svg.measure(class_drawio(tmp), class_svg())
+    want = {"through": [("u", "c2"), ("v", "legend")], "on_label": [], "label_on_shape": [], "label_overlap": [], "overflow": ["c1-f0"],
+            "shared": []}
+    return [f"{key}: {got.get(key)}, expected {value}" for key, value in want.items() if got.get(key) != value]
+
+
+def svg_unmeasured(tmp):
+    """An SVG the check cannot read, one that holds none of the diagram's cells, or one without label images is never 'clean'."""
+    import render
+    drawio = defects_drawio(tmp)
+    no_labels = SVG_HEAD.format(w=640, h=460) + vertex_svg("a", 40, 40, 80, 40) + vertex_svg("b", 280, 40, 80, 40) + SVG_TAIL
+    cases = ((SVG_HEAD.format(w="auto", h=460) + vertex_svg("a", 40, 40, 80, 40) + SVG_TAIL, "layout: NOT MEASURED"),
+             (SVG_HEAD.format(w=640, h=460) + vertex_svg("other", 40, 40, 80, 40) + SVG_TAIL, "layout: NOT MEASURED"),
+             (no_labels, "labels NOT MEASURED"))
+    problems, saved = [], render.render_svg
+    try:
+        for svg_text, want in cases:
+            def fake(path, svg, text=svg_text):
+                with open(svg, "w", encoding="utf-8") as f:
+                    f.write(text)
+                return True, ""
+            render.render_svg = fake
+            try:
+                lines = c2d.layout_lines(drawio)
+            except Exception as e:                          # a crash is what the check must not do
+                lines = [f"{type(e).__name__}: {e}"]
+            if want not in lines[0] or lines[0].startswith("layout: clean"):
+                problems.append(f"expected {want!r}, got {lines}")
+    finally:
+        render.render_svg = saved
+    return problems
+
+
+def no_drawio(tmp):
+    """Without draw.io the .drawio is still built: exit 0, png NOT CREATED, layout NOT MEASURED, and no .png."""
+    import render
+    src = tree(tmp, {"src/orders.py": "orders_db = 1\n"})[0]
+    script = write_script(tmp, "diagrams/orders/orders.py", SCRIPT.format(src=src.replace("\\", "/")))
+    saved, render.find_drawio = render.find_drawio, lambda: None
+    try:
+        text, code = build_output(script, ())
+    finally:
+        render.find_drawio = saved
+    checks = (("exit 0", code == 0), ("png: NOT CREATED", "png: NOT CREATED" in text), ("layout: NOT MEASURED", "layout: NOT MEASURED" in text),
+              ("no .png", not os.path.exists(script[:-3] + ".png")))
+    return [f"{what} failed; output: {text.strip()[-200:]}" for what, ok in checks if not ok]
+
+
+def sequence_helpers(tmp):
+    """lifeline, message and frame: horizontal messages, a self call beside its lifeline, a umlFrame, unknown lifelines refused."""
+    d = drawio_lib.Diagram()
+    d.lifeline("p1", "Client", 40, 60, 400)
+    d.lifeline("p2", "API", 260, 60, 400, actor=True)
+    d.message("p1", "p2", 160, "POST /orders", id="m1")
+    d.message("p2", "p1", 210, "201", kind="return", id="m2")
+    d.message("p1", "p1", 260, "validate()", id="m3")
+    d.frame("f1", "alt", 20, 140, 440, 220, condition="valid", elses=[(300, "invalid")])
+    d.lifeline("p3", "DB", 480, 60, 400)
+    d.message("p1", "p3", 400, "INSERT", id="m4")              # past p2: the label sits in the first gap, off p2's lifeline
+    path = d.save(os.path.join(tmp, "seq.drawio"))
+    errors = validate(path)[0]
+    problems = [f"structure: {errors[:2]}"] if errors else []
+    cells = {c.get("id"): c for c in ET.parse(path).getroot().iter("mxCell")}
+    for mid in ("m1", "m2"):
+        style = dict(part.split("=", 1) for part in (cells[mid].get("style") or "").split(";") if "=" in part)
+        if style.get("exitY") is None or style.get("exitY") != style.get("entryY"):
+            problems.append(f"{mid} is not horizontal: exitY {style.get('exitY')}, entryY {style.get('entryY')}")
+    points = [(float(p.get("x")), float(p.get("y"))) for p in cells["m3"].iter("mxPoint") if p.get("as") is None]
+    if len(points) != 2 or any(abs(x - (40 + 70 + 40)) > 0.01 for x, _ in points):
+        problems.append(f"self call waypoints {points}, expected two at x = 150")
+    if "p1-hd" not in cells or "c2d=lifeline" not in (cells.get("p1").get("style") if "p1" in cells else ""):
+        problems.append("no header p1-hd, or lifeline p1 without c2d=lifeline")
+    geom = cells["m4"].find("mxGeometry")
+    if abs(float(geom.get("x", 0)) - (-0.5)) > 0.01:
+        problems.append(f"label of a message past a lifeline at x {geom.get('x')}, expected -0.5 (the middle of the first gap)")
+    if "labelBackgroundColor=#ffffff" not in (cells.get("f1-else0-tag").get("style") if "f1-else0-tag" in cells else ""):
+        problems.append("the else text has no white background to hide the lifelines behind it")
+    if "umlFrame" not in (cells["f1"].get("style") if "f1" in cells else ""):
+        problems.append("frame f1 is not a umlFrame")
+    try:
+        d.message("p1", "nope", 100)
+        problems.append("a message to an unknown lifeline was accepted")
+    except ValueError:
+        pass
+    return problems
+
+
+def saved(tmp, d, name="d"):
+    """Save a Diagram under tmp and load it back as drawio_model reads it."""
+    import drawio_model
+    return drawio_model.load(d.save(os.path.join(tmp, f"{name}.drawio")))
+
+
+def drawio_names_missing(tmp, label, *paths):
+    """The names in one box label that `facts.check` cannot find under paths."""
+    d = drawio_lib.Diagram()
+    d.box("A", label, 40, 40)
+    res = facts.check(saved(tmp, d), list(paths))
+    return [tok for tok, _ in res[1]]
+
+
+def drawio_names(tmp):
+    """On a .drawio, a name counts as found only as a whole identifier or file name; text files of any extension are read."""
+    tree(tmp, {"a/source.py": "def load_users():\n    my_user_id = 1\n    ids = user_ids\n", "a/main.js": "", "b/domain.js": ""})
+    a, b = os.path.join(tmp, "a"), os.path.join(tmp, "b")
+    problems = []
+    for label, where, want in (("load_users", a, []), ("load_user", a, ["load_user"]), ("my_user_id", a, []), ("user_id", a, ["user_id"]),
+                               ("user_ids", a, []), ("load_users_all", a, ["load_users_all"]), ("main.js", a, []), ("main.js", b, ["main.js"])):
+        got = drawio_names_missing(tmp, label, where)
+        if got != want:
+            problems.append(f"{label} in {os.path.basename(where)}/: missing {got}, expected {want}")
+    other = os.path.join(tmp, "other")
+    tree(other, {"mod.psm1": "function Get-UserThing { param($UserName) }\n", "app.vb": "Sub RunJob_Now()\n"})
+    with open(os.path.join(other, "blob.bin"), "wb") as fh:
+        fh.write(bytes([0, 1, 2]))
+    d = drawio_lib.Diagram()
+    d.box("A", "UserThing", 40, 40)
+    d.box("B", "RunJob_Now", 240, 40)
+    res = facts.check(saved(tmp, d, "ext"), [other])
+    if res[1] or res[4] != ["blob.bin"]:
+        problems.append(f"psm1/vb/binary: missing {res[1]}, skipped {res[4]}, expected [] and ['blob.bin']")
+    return problems
+
+
+def drawio_import_arrows(tmp):
+    """On a .drawio, a solid arrow between two files is judged by their own imports; a container stands for its members;
+    a bare name is read inside a container titled like a directory; dashed arrows are not judged."""
+    tree(tmp, {"src/one/a.js": "", "src/b.js": "", "src/c.js": "", "src/d.js": "", "src/two/a.js": "import '../b.js';\nimport '../c.js';\nimport '../d.js';\n"})
+    src = os.path.join(tmp, "src")
+
+    def check(name, nodes, edges, groups=()):
+        d = drawio_lib.Diagram()
+        for i, (gid, title) in enumerate(groups):
+            d.container(gid, title, 40, 300 + 200 * i, 600, 160)
+        for i, (nid, label, parent) in enumerate(nodes):
+            d.box(nid, label, 40 + 180 * i if parent == "1" else 20 + 180 * i, 40, 160, 60, parent=parent)
+        for a, b, extra in edges:
+            d.edge(a, b, extra=extra)
+        return facts.check_edges(saved(tmp, d, name), [src])
+
+    one, two = ("A", "src/one/a.js", "1"), ("A", "src/two/a.js", "1")
+    b, c, dd = ("B", "src/b.js", "1"), ("C", "src/c.js", "1"), ("D", "src/d.js", "1")
+    problems = []
+    for name, got, want in (
+            ("explicit path, no import behind it; a dashed arrow is not judged",
+             check("e1", [one, b, c, dd], [("A", "B", ""), ("A", "C", ""), ("A", "D", "dashed=1;")]), (2, [("A", "B"), ("A", "C")], 0)),
+            ("a single arrow is judged too", check("e2", [one, b], [("A", "B", "")]), (1, [("A", "B")], 0)),
+            ("explicit path, real imports", check("e3", [two, b, c], [("A", "B", ""), ("A", "C", "")]), (2, [], 0)),
+            ("bare file name that fits two files",
+             check("e4", [("A", "a.js", "1"), ("B", "b.js", "1"), ("C", "c.js", "1")], [("A", "B", ""), ("A", "C", "")]), (0, [], 2)),
+            ("container stands for its members",
+             check("e5", [two, dd, ("B", "src/b.js", "G"), ("C", "src/c.js", "G")], [("A", "G", ""), ("A", "D", "")], [("G", "core")]), (2, [], 0)),
+            ("bare name inside a container titled like a directory",
+             check("e6", [("A", "a.js", "T"), b], [("A", "B", "")], [("T", "src/two/")]), (1, [], 0))):
+        if got != want:
+            problems.append(f"{name}: {got}, expected {want}")
+    return problems
+
+
+def drawio_model_shapes(tmp):
+    """drawio_model.load: class rows as members, the legend left out, labels as plain text, edge kind and line from the style."""
+    d = drawio_lib.Diagram()
+    d.class_box("C", "Order", ["id: int", "total_cents"], 40, 40, methods=["pay()"])
+    d.box("H", drawio_lib.Html("<b>Foo</b><br>bar_baz"), 300, 40)
+    d.box("T", "a < b & „c“", 300, 140)
+    d.container("G", "core", 40, 300, 400, 160)
+    d.box("I", "inside", 20, 40, parent="G")
+    d.edge("H", "C", kind="inherit")
+    d.edge("T", "H", "uses", extra="dashed=1;")
+    d.legend(500, 40, [("step", "#dae8fc", "#6c8ebf"), ("calls", None, None, "dashed=1;")])
+    m = saved(tmp, d)
+    problems = []
+    checks = (("class rows", m.nodes.get("C") and m.nodes["C"].members == ["id: int", "total_cents"] and m.nodes["C"].methods == ["pay()"]),
+              ("rows are not nodes", not any(k.startswith("C-") for k in m.nodes)),
+              ("legend left out", not any(k.startswith("legend") for k in list(m.nodes) + list(m.groups)) and len(m.edges) == 2),
+              ("html label", m.nodes.get("H") and m.nodes["H"].label == "Foo\nbar_baz"),
+              ("escaped label", m.nodes.get("T") and m.nodes["T"].label == "a < b & „c“"),
+              ("container is a group", "G" in m.groups and m.groups["G"].label == "core" and m.nodes.get("I") and m.nodes["I"].parent == "G"),
+              ("inherit is not flow", [e.kind for e in m.edges if e.src == "H"] != ["flow"]),
+              ("dashed is dotted", [e.line for e in m.edges if e.src == "T"] == ["dotted"] and [e.label for e in m.edges if e.src == "T"] == ["uses"]),
+              ("kind and srcs", m.kind == "drawio" and m.srcs == [] and m.participants == [] and m.items == []))
+    return [f"{what} failed" for what, ok in checks if not ok]
+
+
+def script_names(tmp):
+    """A relative `# src:` is found from the script's folder whatever the working directory; a misspelled name is reported."""
+    tree(tmp, {"src/a.py": "def load_users():\n    pass\n"})
+    script = write_script(tmp, "diagrams/x/x.py", '# src: src\nfrom drawio_lib import Diagram\nd = Diagram()\nd.box("a", "load_userz", 40, 40)\n')
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as elsewhere:
+        os.chdir(elsewhere)
+        try:
+            text, code = build_output(script)
+        finally:
+            os.chdir(here)
+    return [] if "names: 1 of" in text and "load_userz" in text else [f"output: {text.strip()[-300:]}"]
+
+
+def script_many_missing(tmp):
+    """Any number of names missing from the source is a warning: the build prints ten, a summary, and carries on."""
+    problems = []
+    for n in (0, 1, 10, 11, 25):
+        boxes = "".join(f'd.box("n{i}", "missing_name_{i}", 40, {40 + 80 * i})\n' for i in range(n))
+        src = tree(tmp, {f"m{n}/source.py": ""})[0].replace("\\", "/")
+        script = write_script(tmp, f"m{n}/diagrams/s/s.py", f'# src: "{src}"\nfrom drawio_lib import Diagram\nd = Diagram()\nd.box("k", "ok", 400, 40)\n{boxes}')
+        text, code = build_output(script)
+        shown = len(re.findall(r"^  missing_name_\d+ ", text, re.M))
+        if code != 0 or shown != min(n, 10) or (f"... +{n - 10} more" in text) != (n > 10):
+            problems.append(f"{n} missing: exit {code}, {shown} listed; {text.strip()[-160:]}")
+    return problems
+
+
+def deps_text(tmp):
+    """deps prints one line per scanned file with what it imports, a header with counts, hubs and leaves; --reach trims it."""
+    tree(tmp, {"src/a.js": "import './b.js';\nimport './c.js';\n", "src/b.js": "import './c.js';\n", "src/c.js": "", "src/d.js": "",
+               "src/foo-bar.js": "", "src/foo_bar.js": ""})
+    here, out = os.getcwd(), io.StringIO()
+    os.chdir(tmp)
+    try:
+        full = deps.scan(deps.collect(["src"], []))
+        text = deps.text(full, full)
+        with contextlib.redirect_stdout(out):
+            deps.main(["src", "--entry", "a.js", "--reach", "1"])
+    finally:
+        os.chdir(here)
+    lines = text.splitlines()
+    problems = [] if "src/a.js -> src/b.js, src/c.js" in lines else [f"no line for a.js's imports: {lines}"]
+    for f in ("src/a.js", "src/b.js", "src/c.js", "src/d.js", "src/foo-bar.js", "src/foo_bar.js"):
+        n = sum(1 for line in lines if line == f or line.startswith(f + " "))
+        if n != 1:
+            problems.append(f"{f} starts {n} lines")
+    if any(line.startswith("# hubs") for line in lines):
+        problems.append("a hubs line without hubs")
+    leaves = [line for line in lines if line.startswith("# leaves")]
+    if not leaves or "src/c.js" not in leaves[0] or "src/d.js" not in leaves[0] or "src/a.js" in leaves[0]:
+        problems.append(f"leaves line: {leaves}")
+    if "src/d.js" in out.getvalue() or "src/a.js -> src/b.js, src/c.js" not in out.getvalue():
+        problems.append(f"--entry a.js --reach 1: {out.getvalue()!r}")
+    return problems
+
+
+def mmd_refused(tmp):
+    """A 1.x spec (.mmd) is not built: exit 1 and a BUILD ERROR line that says how to move on."""
+    mmd = tree(tmp, {"diagrams/old/old.mmd": "flowchart TB\n  A --> B\n"})[0]
+    text, code = build_output(mmd)
+    want = "BUILD ERROR: 1.x specs (.mmd) are not built by 2.0; run c2d.py digest <name>.drawio and write a build script (SKILL.md, Updating)"
+    return [] if code == 1 and want in text else [f"exit {code}; output: {text.strip()[-200:]}"]
+
+
+def ids_renamed(tmp):
+    """Ids that clash with JavaScript members (draw.io cannot export them) are renamed, and the edges still glue."""
+    d = drawio_lib.Diagram()
+    for i, cid in enumerate(("map", "filter", "join")):
+        d.box(cid, cid, 40 + 200 * i, 40)
+    d.edge("map", "filter")
+    d.edge("filter", "join")
+    path = d.save(os.path.join(tmp, "ids.drawio"))
+    errors = validate(path)[0]
+    bad = sorted(set(re.findall(r'<mxCell id="([^"]+)"', open(path, encoding="utf-8").read())) & drawio_lib.JS_MEMBERS)
+    return [f"ids kept: {bad}"] if bad else [f"structure: {errors[:2]}"] if errors else []
+
+
+def script_bom(tmp):
+    """A build script saved with a UTF-8 BOM (Windows PowerShell) still yields its # src: paths."""
+    src = tree(tmp, {"src/a.py": "def load_users():\n    pass\n"})[0].replace("\\", "/")
+    script = os.path.join(tmp, "diagrams", "b", "b.py")
+    os.makedirs(os.path.dirname(script))
+    with open(script, "wb") as f:
+        f.write(b"\xef\xbb\xbf" + f'# src: "{src}"\nfrom drawio_lib import Diagram\nd = Diagram()\nd.box("a", "load_users", 40, 40)\n'.encode("utf-8"))
+    text, code = build_output(script)
+    return [] if code == 0 and "names: all 1 code names found" in text else [f"exit {code}; output: {text.strip()[-200:]}"]
+
+
 REGRESSIONS = [
-    ("build: more than ten names missing from the source", many_missing_names),
-    ("names: whole identifiers and file names only", whole_name_matching),
-    ("names: files with any extension are read", unlisted_extensions),
-    ("layout: edges keep clear of container titles, and strikes are counted", container_titles),
-    ("layout: edges and labels hugging a node or container title are counted", hugging_counted),
-    ("layout: labels keep off container title bars and clear of nodes", labels_off_headers),
-    ("layout: an edge along a container title gets a second route clear of it", title_hugs_rerouted),
-    ("layout: decision exits in line across a diamond are counted", inline_exits),
-    ("layout: edges attach to a decision at its vertices, arrivals apart from departures", decision_vertices),
-    ("layout: edges sharing a decision's vertex fan out from it without counting as drawn on top of each other", vertex_fans),
-    ("sequence: header and lifeline grouped, fragments are umlFrame shapes, layout measured", sequence_editing),
-    ("title and legend drawn for every diagram type", sequence_title_legend),
-    ("legend: fills without an entry reported, arrow styles accepted as entries", legend_checks),
-    ("build: aspect ratio and fill reported, a hint for a long strip", canvas_proportions),
     ("check: legend samples, frames and loops of a hand edit accepted, real defects still reported", hand_edits),
-    ("imports: arrows checked against the file they name", import_arrows),
-    ("deps: distinct ids for files and directories named alike", distinct_ids),
     ("deps: Python import statements in any layout", python_import_statements),
     ("deps: Python imports resolve for relative and absolute scan paths", python_import_roots),
+    ("build: a script becomes a .drawio next to it", script_build),
+    ("build: a broken script gives one BUILD ERROR line and keeps the old file", script_errors),
+    ("build: the # src: line of a script", src_line),
+    ("build: a hand-edited .drawio is archived before a rebuild", script_archive),
+    ("skill: the worked example builds; SKILL.md names real commands only", skill_docs),
+    ("layout svg: shapes, labels and routes read from draw.io's SVG export", svg_cells),
+    ("layout svg: defects named by their cells, lifelines, frames and the legend's rows left out", svg_defects),
+    ("layout svg: class boxes and the legend are obstacles, a cut-off row does not fit", svg_classes),
+    ("layout: an SVG that cannot be measured is never reported clean", svg_unmeasured),
+    ("build: without draw.io the .drawio is built and the layout is not measured", no_drawio),
+    ("helper: lifelines, horizontal messages, self calls and frames for sequence diagrams", sequence_helpers),
+    ("names on a .drawio: whole identifiers and file names, any text file", drawio_names),
+    ("imports on a .drawio: arrows checked against the files they name", drawio_import_arrows),
+    ("drawio_model: class rows, legend, plain labels, edge kinds", drawio_model_shapes),
+    ("build: names of a script checked against its # src: files", script_names),
+    ("build: more than ten names of a script missing from the source", script_many_missing),
+    ("deps: the scanned imports as text, one line per file", deps_text),
+    ("build: a 1.x .mmd spec is refused with a way forward", mmd_refused),
+    ("ids that clash with JavaScript members are renamed", ids_renamed),
+    ("build: a script saved with a BOM keeps its # src: line", script_bom),
 ]
 
 
 def main():
+    only = sys.argv[1] if len(sys.argv) > 1 else ""         # run only the regressions whose description or function name contains it
     failed = 0
-    with tempfile.TemporaryDirectory() as tmp:
-        for name, text in SAMPLES.items():
-            model = mermaid.parse(text)
-            if model.errors:
-                print(f"FAIL {name}: spec errors {model.errors}")
-                failed += 1
-                continue
-            diagram, _ = emit.build(model)
-            path = diagram.save(os.path.join(tmp, name + ".drawio"))
-            errors, warnings, nv, ne = validate(path)
-            body = open(path, encoding="utf-8").read()
-            problems = errors + warnings
-            if name == "flow" and "List&amp;lt;Order&amp;gt;" not in body:
-                problems.append("label with < was not double-escaped")
-            if ne and 'source="' not in body:
-                problems.append("edges are not glued")
-            if name == "fan":                                              # edges leaving one node sideways share one trunk per side
-                trunks = {y for y in re.findall(r'<mxPoint x="[-\d.]+" y="([-\d.]+)"', body)}
-                if len(trunks) != 1:
-                    problems.append(f"fan: {len(trunks)} different trunk heights, expected 1")
-            report = getattr(model, "layout_report", None)                 # a router change must not bring the wobble back
-            if report and (report["jogs"] > 1 or report["shared"] or report["node_hits"] or report["title_hits"] or report["near"] or report["label_near"]):          # a step the two nodes' extents leave no room to avoid may remain
-                problems.append(f"layout: {report['jogs']} kinks, {report['shared']} shared runs, {report['node_hits']} edges through nodes, {report['title_hits']} through container titles, "
-                                f"{report['near']} edges and {report['label_near']} labels hugging a node or title")
-            print(f"{'FAIL' if problems else 'ok  '} {name}: {nv} shapes, {ne} edges" + (f"  {problems[:3]}" if problems else ""))
-            failed += bool(problems)
-    example = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "examples", "import-graph", "import-graph.mmd")
-    if os.path.exists(example):                                     # the shipped example must stay free of crossings and kinks
-        model = mermaid.parse(c2d.read_spec(example))
-        emit.build(model)
-        report = model.layout_report
-        bad = [f"{k}={report[k]}" for k in ("crossings", "jogs", "shared", "node_hits", "near", "label_near") if report[k]]
-        print(f"{'FAIL' if bad else 'ok  '} examples/import-graph: {report['bends']} bends" + (f"  {bad}" if bad else ""))
-        failed += bool(bad)
-    with tempfile.TemporaryDirectory() as tmp:                      # a spec saved by Windows PowerShell starts with a BOM
-        for label, prefix in (("with BOM", b"\xef\xbb\xbf"), ("without BOM", b"")):
-            path = os.path.join(tmp, "spec.mmd")
-            with open(path, "wb") as f:
-                f.write(prefix + SAMPLES["state"].encode("utf-8"))
-            errors = mermaid.parse(c2d.read_spec(path)).errors
-            print(f"{'FAIL' if errors else 'ok  '} spec file {label}" + (f"  {errors[:2]}" if errors else ""))
-            failed += bool(errors)
-    model = mermaid.parse("flowchart LR\n  map --> filter\n  filter --> join\n")        # ids draw.io cannot export unless renamed
-    diagram, _ = emit.build(model)
-    with tempfile.TemporaryDirectory() as tmp:
-        path = diagram.save(os.path.join(tmp, "ids.drawio"))
-        errors, warnings, nv, ne = validate(path)
-        ids = set(re.findall(r'<mxCell id="([^"]+)"', open(path, encoding="utf-8").read()))
-    bad = sorted(ids & drawio_lib.JS_MEMBERS)
-    print(f"{'FAIL' if bad or errors else 'ok  '} ids that clash with JavaScript members are renamed" + (f"  {bad or errors[:2]}" if bad or errors else ""))
-    failed += bool(bad or errors)
-    doc = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "SKILL.md"), encoding="utf-8").read()
-    for block in re.findall(r"```\n(.*?)```", doc, re.S):          # the examples in SKILL.md must keep parsing
-        if block.split()[0] in ("flowchart", "graph", "stateDiagram-v2", "sequenceDiagram", "classDiagram", "erDiagram"):
-            model = mermaid.parse(block)
-            print(f"{'FAIL' if model.errors else 'ok  '} SKILL.md example {block.split()[0]}" + (f"  {model.errors[:2]}" if model.errors else ""))
-            failed += bool(model.errors)
     for name, test in REGRESSIONS:
+        if only and only not in name and only not in test.__name__:
+            continue
         with tempfile.TemporaryDirectory() as tmp:
             try:
                 problems = test(tmp)

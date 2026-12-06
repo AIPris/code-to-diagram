@@ -12,6 +12,8 @@ import subprocess
 import sys
 import time
 
+from validate_drawio import ET
+
 CANDIDATES = [
     r"C:\Program Files\draw.io\draw.io.exe", r"C:\Program Files (x86)\draw.io\draw.io.exe",
     os.path.join(os.environ.get("LOCALAPPDATA", ""), r"Programs\draw.io\draw.io.exe"),
@@ -47,11 +49,14 @@ def choose_scale(width, height):
     return 2 if longest <= SHARP else 1 if longest <= 3200 else 0.75
 
 
-def render(drawio, png, scale=2):
-    """Export drawio to png. Returns (dims or None, message)."""
+NOT_FOUND = "draw.io desktop not found (install from https://github.com/jgraph/drawio-desktop/releases); the .drawio file is still complete"
+
+
+def _export(drawio, out, args, done):
+    """Run the draw.io CLI export (-x plus args) up to 3 times until done(out) is truthy. Returns (done's result or None, error)."""
     exe = find_drawio()
     if not exe:
-        return None, "draw.io desktop not found (install from https://github.com/jgraph/drawio-desktop/releases); the .drawio file is still complete"
+        return None, NOT_FOUND
     prefix, flags = [], []
     if sys.platform.startswith("linux"):
         if not os.environ.get("DISPLAY") and shutil.which("xvfb-run"):
@@ -60,21 +65,46 @@ def render(drawio, png, scale=2):
             flags = ["--no-sandbox"]
     err = ""
     for attempt in range(3):
-        if os.path.exists(png):
-            os.remove(png)
+        if os.path.exists(out):
+            os.remove(out)
         try:
-            r = subprocess.run(prefix + [exe, "-x", "-f", "png", "-b", "20", "-s", str(scale), "-o", png, drawio] + flags,
-                               capture_output=True, text=True, timeout=120)
+            r = subprocess.run(prefix + [exe, "-x"] + args + ["-o", out, drawio] + flags, capture_output=True, text=True, timeout=120)
             err = (r.stderr or "").strip()
         except subprocess.TimeoutExpired:
             err = "draw.io timed out"
-        dims = png_dims(png)
-        if dims:
-            if scale > 1 and max(dims) > TOO_BIG:
-                scale = 1
-                continue
-            return dims, ""
+        result = done(out)
+        if result:
+            return result, ""
         time.sleep(1)
-    if os.path.exists(png):
-        os.remove(png)
-    return None, f"draw.io export failed after 3 attempts ({err[:200] or 'no PNG written'}); causes: malformed XML, file open in draw.io. No PNG exists: do not Read one"
+    if os.path.exists(out):
+        os.remove(out)
+    return None, err[:200] or "nothing written"
+
+
+def render(drawio, png, scale=2):
+    """Export drawio to png. Returns (dims or None, message)."""
+    dims, err = _export(drawio, png, ["-f", "png", "-b", "20", "-s", str(scale)], png_dims)
+    if dims and scale > 1 and max(dims) > TOO_BIG:
+        dims, err = _export(drawio, png, ["-f", "png", "-b", "20", "-s", "1"], png_dims)
+    if dims or err == NOT_FOUND:
+        return dims, err
+    return None, f"draw.io export failed after 3 attempts ({err}); causes: malformed XML, file open in draw.io. No PNG exists: do not Read one"
+
+
+def svg_ok(path):
+    """True if the file is an SVG export that carries cell ids."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        ET.fromstring(text)
+    except (OSError, ValueError, ET.ParseError):
+        return False
+    return "data-cell-id" in text
+
+
+def render_svg(drawio, svg):
+    """Export drawio to svg (cell ids included). Returns (ok, message)."""
+    ok, err = _export(drawio, svg, ["-f", "svg"], svg_ok)
+    if ok or err == NOT_FOUND:
+        return bool(ok), err
+    return False, f"draw.io SVG export failed after 3 attempts ({err})"

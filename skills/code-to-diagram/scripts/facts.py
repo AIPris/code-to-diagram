@@ -1,7 +1,7 @@
 """Mechanical faithfulness check: do the names in the diagram exist in the source?
 
 The usual diagram lie is an invented or misspelled name. That is decidable by script: collect the identifiers the
-diagram shows and look each one up in the files named by `%% src:`. It cannot judge arrow direction or completeness;
+diagram shows and look each one up in the files named by `# src:`. It cannot judge arrow direction or completeness;
 for imports the `deps` command reads them from the code instead of from the model.
 """
 import os
@@ -48,7 +48,6 @@ def corpus(paths):
 def claims(model):
     """[(token, where)] the diagram asserts exist in the code."""
     out = []
-    strict = model.kind in ("class", "er")
 
     def add(text, where, every=False):
         for word in WORD.findall(text or ""):
@@ -63,6 +62,7 @@ def claims(model):
     for nid, n in model.nodes.items():
         if n.shape in ("note", "start", "end", "fork"):
             continue
+        strict = model.kind in ("class", "er") or bool(n.members)          # a class or table box: every name in it is code
         add(n.label, nid, strict)
         for row in n.members + n.methods:
             add(re.sub(r"\[.*?\]|—.*$", "", row), nid, strict)
@@ -84,7 +84,7 @@ def check_edges(model, srcs):
     them in either direction, arrows not judged because a name fits several scanned files), or None when no arrow
     can be judged and none was skipped. Dashed arrows are not checked.
     A name is matched by the end of its path: `src/one/a.js` is that file only; a bare `a.js` is read inside the nearest
-    enclosing subgraph titled like a directory (what `deps` draws), and is not judged when it still fits several files."""
+    enclosing container titled like a directory (`src/one/`), and is not judged when it still fits several files."""
     import deps
     files = deps.collect([p for p in srcs if os.path.exists(p)], [])
     if not files:
@@ -102,7 +102,7 @@ def check_edges(model, srcs):
         if g.parent:
             children.setdefault(g.parent, []).append(g.id)
 
-    def directory(node):                                   # "src/one/" for a node inside a subgraph of that title
+    def directory(node):                                   # "src/one/" for a node inside a container of that title
         g = model.groups.get(node.parent)
         while g and not g.label.endswith("/"):
             g = model.groups.get(g.parent)

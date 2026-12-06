@@ -1,167 +1,80 @@
 <mxfile host="app.diagrams.net" agent="code-to-diagram">
-  <diagram id="c2d-4f4161db0c09" name="Page-1">
-    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="805" pageHeight="1206" math="0" shadow="0">
+  <diagram id="c2d-a5eac10ff5de" name="Page-1">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="826" math="0" shadow="0">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="all_" value="15 modules imported by c2d.py" style="swimlane;fontStyle=1;startSize=30;html=1;whiteSpace=wrap;container=1;collapsible=0;fillColor=#f5f5f5;strokeColor=#666666;swimlaneFillColor=none;" vertex="1" parent="1">
-          <mxGeometry x="40" y="156" width="725.86" height="838" as="geometry" />
+        <mxCell id="title" value="&lt;b&gt;What c2d.py imports (selftest.py left out)&lt;/b&gt;" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=left;verticalAlign=top;fontSize=16;align=left;" vertex="1" parent="1">
+          <mxGeometry x="40" y="16" width="419" height="28" as="geometry" />
         </mxCell>
-        <mxCell id="alone_14" value="no imports among the modules shown (4)" style="swimlane;fontStyle=1;startSize=30;html=1;whiteSpace=wrap;container=1;collapsible=0;fillColor=#f5f5f5;strokeColor=#666666;swimlaneFillColor=none;" vertex="1" parent="all_">
-          <mxGeometry x="162.93" y="620" width="400" height="194" as="geometry" />
+        <mxCell id="c2d" value="c2d.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
+          <mxGeometry x="450" y="80" width="150" height="44" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_deps_py" value="deps.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="591.86" y="170" width="110" height="46" as="geometry" />
+        <mxCell id="mods" value="imported by c2d.py" style="swimlane;fontStyle=1;startSize=30;html=1;whiteSpace=wrap;container=1;collapsible=0;fillColor=#f5f5f5;strokeColor=#666666;swimlaneFillColor=none;" vertex="1" parent="1">
+          <mxGeometry x="40" y="200" width="970" height="240" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_drawio_lib_py" value="drawio_lib.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="63.98" y="518" width="121" height="46" as="geometry" />
+        <mxCell id="lib" value="drawio_lib.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="30" y="50" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_emit_py" value="emit.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="24" y="54" width="110" height="46" as="geometry" />
+        <mxCell id="facts" value="facts.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="220" y="50" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_facts_py" value="facts.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="590.16" y="54" width="110" height="46" as="geometry" />
+        <mxCell id="svg" value="layout_svg.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="410" y="50" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_labels_py" value="labels.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="149.85" y="402" width="110" height="46" as="geometry" />
+        <mxCell id="model" value="drawio_model.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="600" y="50" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_layout_py" value="layout.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="409.21" y="170" width="110" height="46" as="geometry" />
+        <mxCell id="render" value="render.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="790" y="50" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_metrics_py" value="metrics.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#fff2cc;strokeColor=#d6b656;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="349.25" y="518" width="110" height="46" as="geometry" />
+        <mxCell id="deps" value="deps.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="220" y="170" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_ports_py" value="ports.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="441.44" y="286" width="110" height="46" as="geometry" />
+        <mxCell id="digest" value="digest_drawio.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="410" y="170" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_reroute_py" value="reroute.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="291.44" y="286" width="110" height="46" as="geometry" />
+        <mxCell id="valid" value="validate_drawio.py" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#f5f5f5;strokeColor=#666666;fontSize=12;" vertex="1" parent="mods">
+          <mxGeometry x="600" y="170" width="150" height="40" as="geometry" />
         </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_routing_py" value="routing.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="259.21" y="170" width="110" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_sequence_py" value="sequence.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#dae8fc;strokeColor=#6c8ebf;fontSize=12;" vertex="1" parent="all_">
-          <mxGeometry x="101.21" y="170" width="110" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_digest_drawio_py" value="digest_drawio.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="alone_14">
-          <mxGeometry x="24" y="54" width="142" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_mermaid_py" value="mermaid.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="alone_14">
-          <mxGeometry x="220" y="54" width="110" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_render_py" value="render.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="alone_14">
-          <mxGeometry x="24" y="124" width="110" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_validate_drawio_py" value="validate_drawio.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#d5e8d4;strokeColor=#82b366;fontSize=12;" vertex="1" parent="alone_14">
-          <mxGeometry x="220" y="124" width="156" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="skills_code_to_diagram_scripts_c2d_py" value="c2d.py" style="rounded=1;whiteSpace=wrap;html=1;arcSize=12;fillColor=#e1d5e7;strokeColor=#9673a6;fontSize=12;" vertex="1" parent="1">
-          <mxGeometry x="347.93" y="40" width="110" height="46" as="geometry" />
-        </mxCell>
-        <mxCell id="e18" value="imports 9" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_c2d_py" target="all_">
+        <mxCell id="e11" value="imports all 8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="c2d" target="mods">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="e19" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.4837;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.1093;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_drawio_lib_py">
+        <mxCell id="e12" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="facts" target="deps">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="e20" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.0727;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_layout_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="166" y="291" />
-              <mxPoint x="457.21" y="291" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e21" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.8525;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_ports_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="166" y="291" />
-              <mxPoint x="575.21" y="291" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e22" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.0727;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_routing_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="166" y="291" />
-              <mxPoint x="307.21" y="291" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e23" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.8182;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.1163;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_sequence_py">
+        <mxCell id="e13" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="svg" target="digest">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="e24" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.7033;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_labels_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="166" y="291" />
-              <mxPoint x="267.21" y="291" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e25" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=1.0000;entryY=0.1739;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_emit_py" target="skills_code_to_diagram_scripts_metrics_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="166" y="291" />
-              <mxPoint x="607.44" y="291" />
-              <mxPoint x="607.44" y="682" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e26" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5077;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.4923;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_facts_py" target="skills_code_to_diagram_scripts_deps_py">
+        <mxCell id="e14" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.5000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="model" target="valid">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="e27" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.1597;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.8548;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_labels_py" target="skills_code_to_diagram_scripts_drawio_lib_py">
+        <mxCell id="e15" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.8000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.2000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="svg" target="valid">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
-        <mxCell id="e28" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=1.0000;exitY=0.8261;exitDx=0;exitDy=0;entryX=0.0727;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_labels_py" target="skills_code_to_diagram_scripts_metrics_py">
-          <mxGeometry as="geometry" relative="1" />
-        </mxCell>
-        <mxCell id="e29" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.6465;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.3535;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_layout_py" target="skills_code_to_diagram_scripts_ports_py">
-          <mxGeometry as="geometry" relative="1" />
-        </mxCell>
-        <mxCell id="e30" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.0000;exitY=0.8261;exitDx=0;exitDy=0;entryX=0.9273;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_reroute_py" target="skills_code_to_diagram_scripts_labels_py">
-          <mxGeometry as="geometry" relative="1" />
-        </mxCell>
-        <mxCell id="e31" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.7074;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.1818;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_reroute_py" target="skills_code_to_diagram_scripts_metrics_py">
-          <mxGeometry as="geometry" relative="1" />
-        </mxCell>
-        <mxCell id="e32" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.8182;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.5290;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_routing_py" target="skills_code_to_diagram_scripts_metrics_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="389.21" y="436" />
-              <mxPoint x="447.44" y="436" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e33" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.9273;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.0727;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_routing_py" target="skills_code_to_diagram_scripts_ports_py">
-          <mxGeometry as="geometry" relative="1">
-            <Array as="points">
-              <mxPoint x="401.21" y="407" />
-              <mxPoint x="489.44" y="407" />
-            </Array>
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="e34" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.6465;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.3535;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_routing_py" target="skills_code_to_diagram_scripts_reroute_py">
-          <mxGeometry as="geometry" relative="1" />
-        </mxCell>
-        <mxCell id="e35" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.0727;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.3738;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="skills_code_to_diagram_scripts_sequence_py" target="skills_code_to_diagram_scripts_drawio_lib_py">
+        <mxCell id="e16" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;exitX=0.2000;exitY=1.0000;exitDx=0;exitDy=0;entryX=0.8000;entryY=0.0000;entryDx=0;entryDy=0;" edge="1" parent="1" source="render" target="valid">
           <mxGeometry as="geometry" relative="1" />
         </mxCell>
         <mxCell id="legend" value="Legend" style="swimlane;fontStyle=1;childLayout=stackLayout;horizontal=1;startSize=28;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#ffffff;strokeColor=#999999;" vertex="1" parent="1">
-          <mxGeometry x="40" y="1034" width="294" height="132" as="geometry" />
+          <mxGeometry x="770" y="40" width="240" height="132" as="geometry" />
         </mxCell>
-        <mxCell id="legend-r0" value="entry point" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#e1d5e7;strokeColor=#9673a6;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
-          <mxGeometry y="28" width="294" height="26" as="geometry" />
+        <mxCell id="legend-r0" value="entry: the command" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#e1d5e7;strokeColor=#9673a6;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
+          <mxGeometry y="28" width="240" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="legend-r1" value="imported by 4+ of the files shown" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#fff2cc;strokeColor=#d6b656;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
-          <mxGeometry y="54" width="294" height="26" as="geometry" />
+        <mxCell id="legend-r1" value="imports other modules" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#dae8fc;strokeColor=#6c8ebf;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
+          <mxGeometry y="54" width="240" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="legend-r2" value="imports nothing else in the scanned code" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#d5e8d4;strokeColor=#82b366;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
-          <mxGeometry y="80" width="294" height="26" as="geometry" />
+        <mxCell id="legend-r2" value="imports none of them" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#f5f5f5;strokeColor=#666666;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
+          <mxGeometry y="80" width="240" height="26" as="geometry" />
         </mxCell>
-        <mxCell id="legend-r3" value="other module" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=8;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=#dae8fc;strokeColor=#6c8ebf;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
-          <mxGeometry y="106" width="294" height="26" as="geometry" />
+        <mxCell id="legend-r3" value="imports" style="text;html=1;align=left;verticalAlign=middle;spacingLeft=44;fontSize=11;whiteSpace=nowrap;overflow=hidden;fillColor=none;strokeColor=none;rotatable=0;portConstraint=eastwest;" vertex="1" parent="legend">
+          <mxGeometry y="106" width="240" height="26" as="geometry" />
+        </mxCell>
+        <mxCell id="legend-s3" value="" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#333333;fontSize=11;labelBackgroundColor=#ffffff;endArrow=classic;" edge="1" parent="legend">
+          <mxGeometry as="geometry" relative="1">
+            <mxPoint x="8" y="119" as="sourcePoint" />
+            <mxPoint x="36" y="119" as="targetPoint" />
+          </mxGeometry>
         </mxCell>
       </root>
     </mxGraphModel>

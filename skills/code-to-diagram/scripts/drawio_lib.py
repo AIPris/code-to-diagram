@@ -52,6 +52,8 @@ EDGES = {
     "depend": "dashed=1;endArrow=open;endFill=0;endSize=8;",
     "er": "endFill=0;startFill=0;",
 }
+MESSAGES = {"call": "endArrow=block;endFill=1;", "return": "endArrow=open;endFill=0;dashed=1;", "cross": "endArrow=cross;endFill=0;"}
+SEQ_HEAD = 44          # height of a participant's header box
 LEGEND_SAMPLE = 44     # room a legend row keeps left of its text for the sample line of an arrow style
 ROW_STYLE = ("text;strokeColor=none;fillColor=none;align=left;verticalAlign=middle;spacingLeft=6;spacingRight=4;"
              "overflow=hidden;rotatable=0;points=[[0,0.5],[1,0.5]];portConstraint=eastwest;whiteSpace=nowrap;html=1;")
@@ -62,26 +64,22 @@ SEP_STYLE = ("line;strokeWidth=1;fillColor=none;align=left;verticalAlign=middle;
 CHAR_W, LINE_H = 7.0, 17      # px per character at 12 px (a little generous so nothing clips) / per text line
 
 
-def wrap_lines(text, width=30):
-    """Break a label into lines of at most `width` characters at spaces (existing line breaks kept)."""
-    out = []
-    for raw in text.split("\n"):
-        line = ""
-        for word in raw.split(" "):
-            if line and len(line) + 1 + len(word) > width:
-                out.append(line)
-                line = word
-            else:
-                line = f"{line} {word}".strip()
-        out.append(line)
-    return out
-
-
 def text_width(text, per_char=CHAR_W):
     return max((len(l) for l in text.split("\n")), default=0) * per_char
 
 
 STAMP = re.compile(r'<diagram id="c2d-([0-9a-f]{12})"')
+NOT_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")      # characters an XML file cannot hold
+
+
+def xml_text(what, text):
+    """text, or a ValueError when it is not a string or holds a character XML cannot carry (raised in the script's own line)."""
+    if not isinstance(text, str):
+        raise ValueError(f"{what} must be a string, not {type(text).__name__} {text!r}")
+    bad = NOT_XML.search(text)
+    if bad:
+        raise ValueError(f"{what} holds the control character {bad.group()!r}: a backslash in a path? write \\\\ or use a raw string r'...'")
+    return text
 
 
 def content_hash(text):
@@ -130,7 +128,7 @@ def _anchor(kind, spec):
 
 
 # draw.io fails the whole export when a cell id equals a member of a JavaScript Array or Object ("join", "map", "find",
-# "constructor"): natural names in a code diagram. Such ids are written with a prefix that a Mermaid id cannot contain.
+# "constructor"): natural names in a code diagram. Such ids are written with the prefix n-.
 JS_MEMBERS = frozenset("""at concat copyWithin entries every fill filter find findIndex findLast findLastIndex flat flatMap forEach
     includes indexOf join keys lastIndexOf length map pop push reduce reduceRight reverse shift slice some sort splice
     toLocaleString toReversed toSorted toSpliced toString unshift valueOf values with constructor hasOwnProperty
@@ -145,10 +143,14 @@ class Diagram:
     def __init__(self, width=1169, height=826, name="Page-1"):
         self.width, self.height, self.name = width, height, name
         self._cells, self._ids = [], set()
+        self._lifelines = {}                                     # id -> (centre x, top y, height) of each lifeline, absolute
 
     # -- low level ---------------------------------------------------------------------------------------------
     def _cell(self, cid, value, style, kind, parent, geom=None, children=()):
-        cid, parent = safe_id(cid), safe_id(parent)
+        cid = safe_id(xml_text("id", cid))
+        parent = safe_id(xml_text(f"parent of {cid!r}", parent))
+        xml_text(f"label of {cid!r}", value)
+        xml_text(f"style of {cid!r}", style)
         if cid in self._ids or cid in ("0", "1"):
             raise ValueError(f"duplicate id {cid!r}")
         self._ids.add(cid)
@@ -244,6 +246,7 @@ class Diagram:
         if label_dx:
             kids.append(ET.Element("mxPoint", {"as": "offset", "x": _num(label_dx), "y": "0"}))
         eid = id or f"e{len(self._cells)}"
+        src, tgt = xml_text(f"source of edge {eid!r}", src), xml_text(f"target of edge {eid!r}", tgt)
         el = self._cell(eid, label_text(label), style, "edge", "1", None, kids)
         el.set("source", safe_id(src))
         el.set("target", safe_id(tgt))
@@ -258,6 +261,58 @@ class Diagram:
                 lab.set("connectable", "0")
                 ET.SubElement(lab.find("mxGeometry"), "mxPoint", {"as": "offset", "x": "0", "y": "-12"})
         return eid
+
+    # -- sequence diagrams -------------------------------------------------------------------------------------
+    def lifeline(self, id, label, x, y, height, w=140, actor=False):
+        """A participant: a group <id>-g (w wide, height tall at x, y) holding the header box <id>-hd and the dashed lifeline <id>
+        under it. They move together in draw.io. Messages glue to the lifeline; its style carries c2d=lifeline, so the layout
+        check does not count messages crossing it."""
+        g = self.group(f"{id}-g", x, y, w, height)
+        self.box(f"{id}-hd", label, 0, 0, w, SEQ_HEAD, "rounded", "purple" if actor else "blue", parent=g)
+        top = SEQ_HEAD + 6
+        self.box(id, "", w / 2 - 5, top, 10, height - top, "rect", "gray", parent=g, style="dashed=1;c2d=lifeline;")
+        self._lifelines[safe_id(id)] = (x + w / 2, y + top, height - top)
+        return id
+
+    def message(self, src, tgt, y, label="", kind="call", id=None):
+        """A message at absolute height y between two lifelines: call (filled arrow), return (dashed, open arrow) or cross
+        (the receiver is destroyed). Both ends sit at y, so the arrow is horizontal. src == tgt draws a self call loop.
+        A message that passes other lifelines has its label in the first gap after the sender, clear of them."""
+        for name in (src, tgt):
+            if safe_id(name) not in self._lifelines:
+                raise ValueError(f"{name!r} is not a lifeline")
+        if kind not in MESSAGES:
+            raise ValueError(f"message kind {kind!r}: use {', '.join(MESSAGES)}")
+        style = "html=1;fontSize=11;labelBackgroundColor=#ffffff;" + MESSAGES[kind]
+        (sx, stop, sh), (tx, ttop, th) = self._lifelines[safe_id(src)], self._lifelines[safe_id(tgt)]
+        if safe_id(src) == safe_id(tgt):
+            x = sx + 40
+            return self.edge(src, src, label, "flow", style + "edgeStyle=orthogonalEdgeStyle;", exit=(1, (y - 10 - stop) / sh),
+                             entry=(1, (y + 10 - stop) / sh), points=[(x, y - 10), (x, y + 10)], id=id,
+                             label_dx=text_width(label, 5.2) / 2 + 10)      # the label is centred on the loop: move it clear of it
+        right = tx > sx
+        passed = sorted(cx for cx, _, _ in self._lifelines.values() if min(sx, tx) + 1 < cx < max(sx, tx) - 1)
+        label_x = None
+        if passed:                                                # centred, the label would sit on a lifeline it passes: use the first gap
+            near = passed[0] if right else passed[-1]
+            label_x = 2 * ((sx + near) / 2 - sx) / (tx - sx) - 1
+        return self.edge(src, tgt, label, "plain", style + "verticalAlign=bottom;edgeStyle=none;",
+                         exit=(1 if right else 0, (y - stop) / sh), entry=(0 if right else 1, (y - ttop) / th), id=id, label_x=label_x)
+
+    def frame(self, id, kind, x, y, w, h, condition="", elses=()):
+        """A UML fragment (alt, opt, loop, break, par) around messages: kind in the tab, [condition] beside it. elses: (absolute y,
+        text) of each else branch, drawn as a dashed line with [text] under it."""
+        tab = text_width(kind, 8) + 24
+        self.box(id, kind, x, y, w, h, "frame", font=11, style=f"width={tab:.0f};height=22;")
+        if condition:                                             # in line with the tab's text, and over any lifeline it crosses
+            self.box(f"{id}-tag", Html(f"[{html.escape(condition)}]"), x + tab + 6, y - 2, min(300, w - tab - 12), 20, "text", font=11,
+                     style="labelBackgroundColor=#ffffff;")
+        for j, (ey, text) in enumerate(elses):
+            self.box(f"{id}-else{j}", "", x, ey - 4, w, 8, "line")
+            if text:
+                self.box(f"{id}-else{j}-tag", Html(f"[{html.escape(text)}]"), x + 4, ey + 2, min(300, w - 8), 22, "text", font=11,
+                         style="labelBackgroundColor=#ffffff;")
+        return id
 
     # -- output ------------------------------------------------------------------------------------------------
     def xml(self):

@@ -6,13 +6,13 @@
   },
   "metadata": {
     "description": "code-to-diagram: turn code into editable draw.io diagrams, a Claude Code skill.",
-    "version": "1.1.0"
+    "version": "2.0.0"
   },
   "plugins": [
     {
       "name": "code-to-diagram",
       "source": "./",
-      "description": "Turn code into editable draw.io diagrams (.drawio + verified PNG): class, ER, sequence, state, flowchart and dependency diagrams from a short Mermaid spec, laid out automatically and checked against your source.",
+      "description": "Turn code into editable draw.io diagrams (.drawio + verified PNG): class, ER, sequence, state, flowchart, import/dependency and architecture diagrams. The model lays them out; one command writes, measures and renders them, checked against your source.",
       "category": "development"
     }
   ]
